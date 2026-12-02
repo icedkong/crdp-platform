@@ -82,6 +82,7 @@ const loginLoading = ref(false);
 
 const types = ref<H5TypeOption[]>([]);
 const locationOptions = ref<H5LocationOption[]>([]);
+const fixedLocation = ref(false);
 const form = ref<UploadFormState>({
   typeCode: null,
   nameId: null,
@@ -176,6 +177,7 @@ async function loadInfo() {
       .join(' · ');
     types.value = info.types;
     locationOptions.value = info.locationOptions;
+    fixedLocation.value = info.fixedLocation ?? false;
     form.value = initialForm(info);
     expiresAt.value = info.expiresAtEpochSecond;
     phase.value = 'form';
@@ -475,7 +477,7 @@ function onDateChange(value: Dayjs | null | string) {
               />
             </FormItem>
             <FormItem
-              label="位置（至少 1 个，可多选）"
+              :label="fixedLocation ? '归档位置' : '位置（至少 1 个，可多选）'"
               :help="showErrors ? errors.locations : undefined"
               :validate-status="
                 showErrors && errors.locations ? 'error' : undefined
@@ -483,6 +485,7 @@ function onDateChange(value: Dayjs | null | string) {
             >
               <Select
                 v-model:value="form.locationKeys"
+                :disabled="fixedLocation"
                 :max-tag-count="2"
                 :options="locationSelectOptions"
                 mode="multiple"

@@ -54,13 +54,14 @@ public class ApiResourceGuardFilter extends OncePerRequestFilter {
             HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
         String uri = request.getRequestURI();
+        String auditUri = com.crdp.framework.web.RequestLoggingFilter.maskTokens(uri);
         if (HttpMethod.OPTIONS.matches(request.getMethod()) || !uri.startsWith("/api/")) {
             filterChain.doFilter(request, response);
             return;
         }
         ApiResourceRegistry.Entry entry = registry.find(request.getMethod(), uri).orElse(null);
         if (entry == null) {
-            log.warn("接口未登记被拒 method={} uri={}", request.getMethod(), uri);
+            log.warn("接口未登记被拒 method={} uri={}", request.getMethod(), auditUri);
             errors.write(response, 403, 40307, "接口未登记，默认拒绝");
             return;
         }
@@ -70,7 +71,7 @@ public class ApiResourceGuardFilter extends OncePerRequestFilter {
         }
         String permCode = entry.permCode();
         if (permCode == null || permCode.isBlank()) {
-            log.warn("接口未绑定权限码被拒 method={} uri={}", request.getMethod(), uri);
+            log.warn("接口未绑定权限码被拒 method={} uri={}", request.getMethod(), auditUri);
             errors.write(response, 403, 40307, "接口未绑定权限码，默认拒绝");
             return;
         }
@@ -95,11 +96,12 @@ public class ApiResourceGuardFilter extends OncePerRequestFilter {
             log.info(
                     "接口权限码校验未过 method={} uri={} perm={} userId={}",
                     request.getMethod(),
-                    uri,
+                    auditUri,
                     permCode,
                     principal.userId());
             // E08-T01 / audit.md §1：被拒请求写 result=DENIED 审计（过滤器层不经过全局异常处理器）
-            deniedLogger.onDenied(new ApiException(403, 40300, "没有权限"), request.getMethod(), uri);
+            deniedLogger.onDenied(
+                    new ApiException(403, 40300, "没有权限"), request.getMethod(), auditUri);
             errors.write(response, 403, 40300, "没有权限");
             return;
         }

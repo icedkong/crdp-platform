@@ -60,7 +60,7 @@ public interface StatsDrillMapper {
         SELECT e.id,e.patient_id AS patientId,e.plan_id AS planId,
           COALESCE(e.start_date,CASE fp.start_date_field WHEN 'SURGERY_DATE' THEN p.surgery_date WHEN 'DISCHARGE_DATE' THEN p.discharge_date WHEN 'REGISTRATION_DATE' THEN DATE(p.created_at) WHEN 'IMPLANT_DATE' THEN i.implant_date END) AS startDate,
           e.mode,DATE(e.created_at) AS enrolledOn,e.last_visit_date AS lastVisitDate,e.doctor_next_date AS doctorNextDate,p.responsible_user_id AS doctorId
-        FROM fu_enrollment e JOIN pt_patient p ON p.id=e.patient_id AND p.deleted=0
+        FROM fu_legacy_enrollment e JOIN pt_patient p ON p.id=e.patient_id AND p.deleted=0
           JOIN fu_plan fp ON fp.id=e.plan_id LEFT JOIN pt_implant i ON i.patient_id=p.id AND i.status='ACTIVE'
         WHERE e.status IN ('ACTIVE','PAUSED') AND p.followup_status NOT IN ('DEAD','TERMINATED','LOST')
         <if test='wardId != null'>AND p.ward_id=#{wardId}</if>
@@ -75,8 +75,8 @@ public interface StatsDrillMapper {
         <script>
         SELECT t.id,t.patient_id AS patientId,t.enrollment_id AS enrollmentId,t.node_id AS nodeId,t.occurrence,
           t.plan_date AS planDate,t.window_start AS windowStart,t.window_end AS windowEnd,t.record_id AS recordId,t.status
-        FROM fu_task t JOIN pt_patient p ON p.id=t.patient_id AND p.deleted=0
-        JOIN fu_enrollment e ON e.id=t.enrollment_id AND e.status IN ('ACTIVE','PAUSED')
+        FROM fu_legacy_task t JOIN pt_patient p ON p.id=t.patient_id AND p.deleted=0
+        JOIN fu_legacy_enrollment e ON e.id=t.enrollment_id AND e.status IN ('ACTIVE','PAUSED')
         WHERE t.occurrence&gt;0 AND t.followup_seq=0 AND t.create_type!='TEMP'
         <if test='wardId != null'>AND p.ward_id=#{wardId}</if>
         ORDER BY t.enrollment_id,t.node_id,t.occurrence

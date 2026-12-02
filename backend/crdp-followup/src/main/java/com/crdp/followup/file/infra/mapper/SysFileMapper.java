@@ -37,7 +37,7 @@ public interface SysFileMapper {
                    original_name AS originalName, format_code AS formatCode,
                    mime_type AS mimeType, size_bytes AS sizeBytes,
                    sha256, pages, status, virus_scan_status AS virusScanStatus,
-                   virus_scanned_at AS virusScannedAt, uploader_id AS uploaderId
+                   virus_scanned_at AS virusScannedAt, uploader_id AS uploaderId,research_enrollment_id AS researchEnrollmentId
             FROM sys_file WHERE id = #{id}
             """)
     SysFileRow find(@org.apache.ibatis.annotations.Param("id") long id);
@@ -54,8 +54,17 @@ public interface SysFileMapper {
      * 关联沟通记录录音（E15-T04 / A-FU-025）：PENDING → ATTACHED（守卫更新，落空 0 = 已关联他处或已删除， 调用方按 40001
      * 转译，防止同一文件挂两条沟通记录；报告单关联随 E16 复用同一状态机）。
      */
-    @Update("UPDATE sys_file SET status = 'ATTACHED' WHERE id = #{id} AND status = 'PENDING'")
+    @Update(
+            "UPDATE sys_file SET status = 'ATTACHED' WHERE id = #{id} AND status = 'PENDING' AND research_enrollment_id IS NULL")
     int markAttached(@org.apache.ibatis.annotations.Param("id") long id);
+
+    @Update(
+            "UPDATE sys_file SET research_enrollment_id=#{enrollment},research_record_id=#{record} WHERE id=#{id} AND uploader_id=#{owner} AND status='PENDING' AND research_enrollment_id IS NULL")
+    int bindResearch(long id, long owner, long enrollment, long record);
+
+    @Update(
+            "UPDATE sys_file SET status='ATTACHED' WHERE id=#{id} AND uploader_id=#{owner} AND status='PENDING' AND research_enrollment_id=#{enrollment} AND research_record_id=#{record}")
+    int markResearchAttached(long id, long owner, long enrollment, long record);
 
     /**
      * 删除沟通记录连带软删录音（E15-T04；A-ATT-017「在任一处删除即两处同时删除」）：非 DELETED → DELETED。对象本体清理策略随 E10-T05 /

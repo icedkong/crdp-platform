@@ -35,6 +35,7 @@ public class TenantSchemaMigrator {
         List<String> locations = new ArrayList<>();
         locations.add("classpath:db/tenant/base");
         locations.add("classpath:db/tenant/followup");
+        locations.add("classpath:db/tenant/research");
         if (seedEnabled()) {
             locations.add("classpath:db/tenant/seed");
         }

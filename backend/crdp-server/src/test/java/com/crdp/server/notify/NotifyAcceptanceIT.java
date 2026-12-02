@@ -316,6 +316,8 @@ class NotifyAcceptanceIT {
     // ---------------------------------------------------------------- 工具
 
     /** 生产构造器自建服务实例：内存触发标记独立于上下文后台 tick（见类注释），组件全部为真实 bean。 */
+    @Autowired private com.crdp.followup.notice.app.ResearchNoticeService researchNotice;
+
     private NotifyDigestService schedulerService() {
         return new NotifyDigestService(
                 sendLogMapper,
@@ -324,7 +326,8 @@ class NotifyAcceptanceIT {
                 recipientMapper,
                 inboxService,
                 smsChannel,
-                crypto);
+                crypto,
+                researchNotice);
     }
 
     /** 定时入口用同一实例包一层（NotifyDigestScheduler 的生产装配就是 callAsTenant(digest::poll)）。 */

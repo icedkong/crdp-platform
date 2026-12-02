@@ -12,6 +12,8 @@
 | `requirements/hospital-c-spec.md` | 医院 C 需求规格 V0.1（C-*）；附录 A 字段字典 97 个字段 | C 业务（起搏器、程控、纸质资料） |
 | `tasks/tasks.md` | 里程碑、执行说明、各里程碑任务表 | 选任务 |
 | `tasks/tasks.csv` | 277 个任务：编号、标题、类型、人天、依赖、关联需求、冲刺 / 周、验收 | 选任务、查依赖 |
+| `tasks/research-development-plan.md` | 科研 SaaS 改造开发任务 RS-01～26、依赖、试点用例和放行条件 | 按任务开发与验收 |
+| `tasks/research-pilot.md` | 多租户科研管理平台改造方案：研究入组、配置包、功能插件、存量迁移与分期验收 | 评审科研 SaaS 改造或接入新医院 |
 | `tasks/oq-resolution-plan.md` | 2026-11-18 OQ 决议补充执行清单、依赖与验收；不改原 277 项排期 | 落实 OQ 整改 |
 | `design/design-system.md` | 设计规范：令牌、布局、表格、表单、弹窗、脱敏、水印、响应式、自动保存、文案 | 任何前端任务 |
 | `design/tokens.ts` | 设计令牌（AntD 主题 + 自定义），前端直接引用 | 前端主题、样式 |

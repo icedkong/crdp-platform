@@ -51,7 +51,7 @@ class DataScopeRuntimeChainTest {
      * @DataScope 方法执行期间上下文携带会话快照与用户 id，返回后清理（不泄漏到同线程后续查询）。
      */
     private static String assigned(String alias) {
-        return "EXISTS (SELECT 1 FROM fu_task crdp_owned_task WHERE crdp_owned_task.patient_id = "
+        return "EXISTS (SELECT 1 FROM fu_legacy_task crdp_owned_task WHERE crdp_owned_task.patient_id = "
                 + alias
                 + ".id AND crdp_owned_task.assignee_id = "
                 + USER_ID

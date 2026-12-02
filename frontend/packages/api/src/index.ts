@@ -160,6 +160,7 @@ export type {
   BaselineSectionSaveResult,
   BaselineSectionStatus,
   PatientBaseline,
+  ResearchBaselineView,
 } from './baseline';
 
 export {
@@ -1338,12 +1339,39 @@ export type {
   ReportTypeUpdateRequest,
   ReportTypeView,
 } from './report-config';
+export type {
+  ResearchBackfillRequest,
+  ResearchEnrollmentCreate,
+  ResearchEnrollmentOption,
+  ResearchEnrollmentView,
+  ResearchFormOption,
+  ResearchFormRef,
+  ResearchMemberView,
+  ResearchNodeOption,
+  ResearchPlanOption,
+  ResearchProjectCreate,
+  ResearchProjectView,
+  ResearchProtocolDraft,
+  ResearchProtocolOptions,
+  ResearchProtocolPreview,
+  ResearchProtocolView,
+  ResearchRecordDetail,
+  ResearchRecordDraftRequest,
+  ResearchRecordSubmitRequest,
+  ResearchRecordSubmitResult,
+  ResearchRecordView,
+  ResearchTaskView,
+  ResearchTemporaryTaskRequest,
+  ResearchVersionCheck,
+  ResearchWorkItem,
+} from './research';
 export type { OnlineSessionView } from './session';
 export type {
   StatsDrillContext,
   StatsDrillPage,
   StatsDrillQuery,
 } from './stats-drill';
+
 // E15-T02 / A-FU-004、A-FU-005、C-FU-020：我的任务、任务列表与随访工作台；
 // E15-T06 / A-FU-013、A-FU-026：临时添加任务与站内提醒（无需填表）
 export {
@@ -1366,7 +1394,6 @@ export {
   TEMP_TASK_DEFAULT_WINDOW_DAYS,
   TEMP_TASK_MAX_WINDOW_DAYS,
 } from './task';
-
 export type {
   BackfillCreateRequest,
   BackfillCreateView,
@@ -1491,11 +1518,11 @@ export type {
   UserImportReport,
   UserImportRowResult,
 } from './user-import';
+
 export { menuNodesToRoutes, menuNodeToRoute, toIconifyIcon } from './vben-menu';
-
 export type { VbenMenuRoute } from './vben-menu';
-export * from './view-rule';
 
+export * from './view-rule';
 export {
   buildTransferPayload,
   buildWardPayload,
@@ -1513,6 +1540,7 @@ export {
   wardFormOf,
   wardTypeText,
 } from './ward';
+
 export type {
   PatientDeptHistory,
   PatientDeptHistoryItem,

@@ -12,6 +12,7 @@ export type PatientDetailTabKey =
   | 'followup'
   | 'logs'
   | 'reports'
+  | 'research'
   | 'trend';
 
 export interface PatientDetailTabDef {
@@ -23,6 +24,7 @@ export interface PatientDetailTabDef {
 export const PATIENT_DETAIL_TABS: PatientDetailTabDef[] = [
   { key: 'baseline', label: '基线资料' },
   { key: 'followup', label: '随访记录' },
+  { key: 'research', label: '参与研究' },
   { key: 'reports', label: '报告单' },
   { key: 'trend', label: '参数趋势' },
   { key: 'contacts', label: '沟通记录' },
@@ -36,11 +38,13 @@ export const PATIENT_DETAIL_TABS: PatientDetailTabDef[] = [
 export function visiblePatientDetailTabs(
   reportEnabled: boolean,
   trendEnabled: boolean,
+  researchEnabled = false,
 ): PatientDetailTabDef[] {
   return PATIENT_DETAIL_TABS.filter(
     (tab) =>
       (tab.key !== 'reports' || reportEnabled) &&
-      (tab.key !== 'trend' || trendEnabled),
+      (tab.key !== 'trend' || trendEnabled) &&
+      (tab.key !== 'research' || researchEnabled),
   );
 }
 
@@ -52,10 +56,12 @@ export function initialPatientDetailTab(
   queryTab: null | string | undefined,
   reportEnabled: boolean,
   trendEnabled: boolean,
+  researchEnabled = false,
 ): PatientDetailTabKey {
   const known = PATIENT_DETAIL_TABS.some((tab) => tab.key === queryTab);
   if (!known) return 'baseline';
   if (queryTab === 'reports' && !reportEnabled) return 'baseline';
   if (queryTab === 'trend' && !trendEnabled) return 'baseline';
+  if (queryTab === 'research' && !researchEnabled) return 'baseline';
   return queryTab as PatientDetailTabKey;
 }

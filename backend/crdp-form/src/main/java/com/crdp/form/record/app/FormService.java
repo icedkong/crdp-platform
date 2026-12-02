@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -254,6 +255,32 @@ public class FormService {
         int resolved = version == null ? form.currentVersion() : version;
         FormVersionRow snapshot = requireVersion(form, resolved);
         return buildSchema(form, snapshot, recordMapper.findVersionFields(formCode, resolved));
+    }
+
+    public SchemaView researchSchema(String code, int version) {
+        var schema = schema(code, version);
+        var categories =
+                schema.categories().stream()
+                        .map(
+                                c ->
+                                        new CategoryView(
+                                                c.key(),
+                                                c.label(),
+                                                c.order(),
+                                                c.fields().stream()
+                                                        .filter(
+                                                                f ->
+                                                                        "json".equals(f.storage())
+                                                                                && !f.sensitive())
+                                                        .toList()))
+                        .toList();
+        return new SchemaView(
+                schema.code(),
+                schema.name(),
+                schema.usage(),
+                schema.version(),
+                categories,
+                schema.rules());
     }
 
     // ---------------------------------------------------------------- 业务表复用口（E15-T07 /
@@ -635,6 +662,26 @@ public class FormService {
             throw new ApiException(422, 42200, "表单校验未通过", Map.of("fieldErrors", result.errors()));
         }
         return result.warnings();
+    }
+
+    /** 研究表单仅校验允许采集的字段。按分类保存时，其他分类的已填值参与跨字段规则。 */
+    public List<FieldIssue> validateResearchFields(
+            String code, int version, Map<String, Object> data, Set<String> keys, String category) {
+        FormVersionRow snapshot = requireVersion(requireForm(code), version);
+        List<VersionFieldRow> fields = recordMapper.findVersionFields(code, snapshot.version());
+        validator.validateData(data, fields);
+        RuleResult result = ruleEngine.validate(data, fields, ruleMapper.findRules(code), Map.of());
+        java.util.function.Predicate<FieldIssue> applies =
+                issue ->
+                        keys.contains(issue.key())
+                                || ((issue.key() == null || issue.key().isBlank())
+                                        && (issue.categoryKey() == null
+                                                || category == null
+                                                || category.equals(issue.categoryKey())));
+        List<FieldIssue> errors = result.errors().stream().filter(applies).toList();
+        if (!errors.isEmpty())
+            throw new ApiException(422, 42200, "表单校验未通过", Map.of("fieldErrors", errors));
+        return result.warnings().stream().filter(applies).toList();
     }
 
     // ---------------------------------------------------------------- 提交（E15-T02 /

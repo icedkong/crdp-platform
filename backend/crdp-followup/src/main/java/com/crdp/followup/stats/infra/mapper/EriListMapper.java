@@ -42,10 +42,10 @@ public interface EriListMapper {
                                       STR_TO_DATE(JSON_UNQUOTE(JSON_EXTRACT(r.data, '$.f303')), '%Y-%m-%d'),
                                       t.plan_date) DESC,
                                       r.id DESC) AS rn
-              FROM fu_record r
+              FROM fu_legacy_record r
               JOIN pt_patient p ON p.id = r.patient_id AND p.deleted = 0
                   AND p.followup_status = 'ACTIVE'
-              LEFT JOIN fu_task t ON t.id = r.task_id
+              LEFT JOIN fu_legacy_task t ON t.id = r.task_id
               WHERE r.status = 'SUBMITTED' AND r.deleted = 0
                 AND (JSON_EXTRACT(r.data, '$.f323') IS NOT NULL
                      OR JSON_EXTRACT(r.data, '$.f324') IS NOT NULL)

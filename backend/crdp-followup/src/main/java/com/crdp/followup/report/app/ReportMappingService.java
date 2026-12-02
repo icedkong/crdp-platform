@@ -485,6 +485,61 @@ public class ReportMappingService {
         return null;
     }
 
+    /** 研究报告的目标已由调用方校验，只装配该随访记录的映射。 */
+    public PreviewView researchPreview(
+            ReportHeadRow report,
+            List<ReportMapper.IndicatorRow> results,
+            com.crdp.followup.research.app.ResearchRecordService.Detail detail) {
+        var indicators = new LinkedHashMap<String, String>();
+        results.forEach(row -> indicators.putIfAbsent(row.itemCode(), row.result()));
+        var context = new PreviewContext(report, List.of(), List.of(), indicators, Map.of());
+        var options = new ArrayList<MappingOptionView>();
+        var record = detail.record();
+        var index = new FormSchemaIndex(detail.schema());
+        for (var mapping : config.findMappings()) {
+            if (!"ENABLED".equals(mapping.status())
+                    || !report.typeCode().equals(mapping.typeCode())
+                    || !TARGET_FOLLOWUP_RECORD.equals(mapping.targetType())
+                    || !record.formCode().equals(mapping.targetFormCode())) continue;
+            var writes =
+                    writesOf(
+                            mapping,
+                            config.findMappingItems(mapping.id()),
+                            context,
+                            index,
+                            detail.data());
+            var candidate =
+                    new CandidateView(
+                            record.id(),
+                            "研究随访记录",
+                            record.status(),
+                            record.id(),
+                            record.version(),
+                            null,
+                            null,
+                            writes,
+                            (int) writes.stream().filter(WriteView::conflict).count());
+            options.add(
+                    new MappingOptionView(
+                            String.valueOf(mapping.id()),
+                            mapping.code(),
+                            mapping.name(),
+                            mapping.phase(),
+                            mapping.targetType(),
+                            mapping.targetFormCode(),
+                            mapping.targetFormName(),
+                            "DRAFT".equals(record.status()) ? null : "记录已提交",
+                            List.of(candidate)));
+        }
+        return new PreviewView(
+                String.valueOf(report.id()),
+                report.typeCode(),
+                report.typeName(),
+                report.nameSnapshot(),
+                report.reportDate(),
+                List.copyOf(options));
+    }
+
     private MappingOptionView followupOption(MappingRow mapping, PreviewContext context) {
         // 候选 = 位置中的随访记录（整条或分组都指到记录，A-ATT-013「位置含该记录整条或其中分组」）
         LinkedHashSet<Long> recordIds = new LinkedHashSet<>();

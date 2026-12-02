@@ -22,4 +22,6 @@ export const responsiveRouteNames: ReadonlySet<string> = new Set([
   // E24-T05：我的任务（plt_menu 22，手机任务卡片 + 状态分段 + 筛选底部抽屉、
   // 平板主要列 + 点行进表单；手机从任务进表单连续录入）
   'FollowupTask',
+  'ResearchBaselineEdit',
+  'ResearchRecordForm',
 ]);

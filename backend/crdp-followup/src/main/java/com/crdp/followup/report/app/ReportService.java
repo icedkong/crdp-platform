@@ -293,6 +293,25 @@ public class ReportService {
      */
     @Transactional
     public CreatedView create(long patientId, CreateRequest request) {
+        return createInternal(patientId, request, null, null);
+    }
+
+    /** 调用方已经校验了研究入组、采集记录和模板版本。 */
+    @Transactional
+    public CreatedView createResearch(
+            long patientId,
+            CreateRequest request,
+            ResearchReportTarget target,
+            String uploadDigest) {
+        return createInternal(patientId, request, target, uploadDigest);
+    }
+
+    private CreatedView createInternal(
+            long patientId,
+            CreateRequest request,
+            ResearchReportTarget target,
+            String uploadDigest) {
+
         if (request == null) {
             throw bad("请求体不能为空");
         }
@@ -300,11 +319,20 @@ public class ReportService {
         TypeRow type = requireType(request.typeCode());
         NameRow name = requireName(type, request.nameId());
         LocalDate reportDate = requireReportDate(request.reportDate());
+        if (target != null && request.contactLogId() != null) throw bad("研究报告须归档到指定随访记录");
         ContactLink link = contactLinkOf(patientId, type, request.contactLogId());
         List<NormalizedLocation> locations =
-                link == null
-                        ? normalizeLocations(patientId, request.locations())
-                        : linkedLocations(patientId, link, request.locations());
+                target != null
+                        ? List.of(
+                                new NormalizedLocation(
+                                        LINK_FOLLOWUP_RECORD,
+                                        target.recordId(),
+                                        null,
+                                        null,
+                                        target.formVersion()))
+                        : link == null
+                                ? normalizeLocations(patientId, request.locations())
+                                : linkedLocations(patientId, link, request.locations());
         List<Long> fileIds = normalizeFileIds(request.fileIds());
         List<Long> linkedAudioIds = linkedAudioIdsOf(link, fileIds);
         Map<String, Object> fields = request.fields() == null ? Map.of() : request.fields();
@@ -325,6 +353,8 @@ public class ReportService {
         row.setFieldValues(fieldValuesJson);
         row.setDigitizeStatus(digitizeStatusOf(type, name));
         row.setCreatedBy(operator);
+        if (target != null)
+            row.bindResearch(target.enrollmentId(), target.recordId(), uploadDigest);
         mapper.insertReport(row);
         long reportId = row.getId();
         for (NormalizedLocation location : locations) {
@@ -340,7 +370,13 @@ public class ReportService {
         }
         int sortNo = 0;
         for (Long fileId : fileIds) {
-            attachFile(reportId, fileId);
+            if (target == null) {
+                attachFile(reportId, fileId);
+            } else if (files.markResearchAttached(
+                            fileId, operator, target.enrollmentId(), target.recordId())
+                    != 1) {
+                throw new ApiException(404, 40400, "附件不存在或不属于该研究记录");
+            }
             mapper.insertFile(new ReportMapper.FileInsert(reportId, patientId, fileId, sortNo++));
         }
         // 关联沟通记录的录音：同一批 sys_file（沟通侧已置 ATTACHED），只挂关联行不改台账状态（A-ATT-017 不重复存储）
@@ -1526,9 +1562,16 @@ public class ReportService {
     /** 校验并关联附件（与沟通录音同口径，E15-T04）：在册且未挂他处；关联后置 ATTACHED。 */
     private void attachFile(long reportId, long fileId) {
         SysFileRow file = files.find(fileId);
-        if (file == null || "DELETED".equals(file.getStatus())) {
+        if (file == null
+                || file.getResearchEnrollmentId() != null
+                || "DELETED".equals(file.getStatus())) {
             throw new ApiException(
-                    404, 40400, "附件文件不存在或已删除：" + (file == null ? fileId : file.getOriginalName()));
+                    404,
+                    40400,
+                    "附件文件不存在或已删除："
+                            + (file == null || file.getResearchEnrollmentId() != null
+                                    ? fileId
+                                    : file.getOriginalName()));
         }
         if (files.markAttached(fileId) == 0) {
             throw bad("文件已关联其他记录：" + file.getOriginalName());

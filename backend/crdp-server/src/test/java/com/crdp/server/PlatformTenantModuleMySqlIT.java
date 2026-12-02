@@ -58,6 +58,10 @@ class PlatformTenantModuleMySqlIT {
     private static String wizardCode;
 
     @Autowired private TestRestTemplate rest;
+    @Autowired private com.crdp.framework.crypto.CryptoService crypto;
+    @Autowired private com.crdp.followup.task.app.ResearchTaskSchedulingService researchScheduling;
+
+    @Autowired private com.crdp.followup.notice.app.NotifyEventSubscriber notifyEvents;
 
     private static JdbcTemplate connect() {
         if (platform == null) {
@@ -584,6 +588,2104 @@ class PlatformTenantModuleMySqlIT {
         assertTrue(titles.contains("随访"), "向导勾选的模块菜单应可见：" + titles);
         assertEquals(
                 0, code(request(HttpMethod.GET, "/api/hospital/followup/ping", adminToken, null)));
+    }
+
+    @Test
+    void existingTenantUpgradesToResearchSchemaWithoutAnImplicitProject() {
+        connect();
+        String schema = "rs03_it_" + java.util.UUID.randomUUID().toString().replace("-", "");
+        DriverManagerDataSource admin = (DriverManagerDataSource) root.getDataSource();
+        var database =
+                new DriverManagerDataSource(
+                        admin.getUrl().replace("/?", "/" + schema + "?"),
+                        admin.getUsername(),
+                        admin.getPassword());
+        String[] previous = {
+            "classpath:db/tenant/base", "classpath:db/tenant/followup", "classpath:db/tenant/seed"
+        };
+        root.execute(
+                "CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+        try {
+            org.flywaydb.core.Flyway.configure()
+                    .dataSource(database)
+                    .locations(previous)
+                    .target("147")
+                    .load()
+                    .migrate();
+            JdbcTemplate tenant = new JdbcTemplate(database);
+            int users = tenant.queryForObject("SELECT COUNT(*) FROM sys_user", Integer.class);
+            var upgrade =
+                    org.flywaydb.core.Flyway.configure()
+                            .dataSource(database)
+                            .locations(
+                                    previous[0],
+                                    previous[1],
+                                    previous[2],
+                                    "classpath:db/tenant/research")
+                            .load();
+            assertEquals(12, upgrade.migrate().migrationsExecuted);
+            assertEquals(0, upgrade.migrate().migrationsExecuted);
+            assertEquals(
+                    users, tenant.queryForObject("SELECT COUNT(*) FROM sys_user", Integer.class));
+            assertEquals(
+                    0,
+                    tenant.queryForObject("SELECT COUNT(*) FROM rs_project_member", Integer.class));
+            assertEquals(
+                    0, tenant.queryForObject("SELECT COUNT(*) FROM rs_project", Integer.class));
+        } finally {
+            root.execute("DROP DATABASE " + schema);
+        }
+    }
+
+    @Test
+    void researchIsOptInAndOpeningDoesNotGrantTheCreatorMembership() {
+        connect();
+        String platformToken = loginPlatform("platform.admin");
+        String path = "/api/hospital/research/projects";
+        String projectCode = "RS03-" + java.util.UUID.randomUUID();
+        try {
+            for (String tenant : List.of("demoa", "demob")) {
+                long tenantId = tenant.equals("demoa") ? TENANT_A : TENANT_B;
+                String schema = "t_" + tenant;
+                // 同组的依赖校验用例会关闭随访。通过正常开通流程建立科研模块的前置状态。
+                if (!"OPEN".equals(moduleStatus(getModules(platformToken, tenantId), "followup"))) {
+                    assertEquals(
+                            0,
+                            code(
+                                    post(
+                                            Map.of("reason", "科研试点依赖（示例）"),
+                                            "/api/platform/tenants/"
+                                                    + tenantId
+                                                    + "/modules/followup/open",
+                                            platformToken)));
+                }
+                String module = "/api/platform/tenants/" + tenantId + "/modules/research/";
+                long lead =
+                        root.queryForObject(
+                                "SELECT id FROM "
+                                        + schema
+                                        + ".sys_user WHERE username='doctor.demo'",
+                                Long.class);
+                Map<String, Object> project =
+                        Map.of(
+                                "code",
+                                projectCode,
+                                "name",
+                                "科研项目（示例）",
+                                "leadUserId",
+                                String.valueOf(lead));
+                String admin = loginHospital(tenant);
+                assertEquals(40301, code(post(project, path, admin)));
+                assertEquals(
+                        40301, code(request(HttpMethod.GET, path + "/1/protocols", admin, null)));
+                assertFalse(
+                        menuTitles(request(HttpMethod.GET, "/api/hospital/menus", admin, null))
+                                .contains("科研项目"));
+
+                assertEquals(
+                        0,
+                        code(post(Map.of("reason", "科研开通（示例）"), module + "open", platformToken)));
+                admin = loginHospital(tenant);
+                assertTrue(
+                        menuTitles(request(HttpMethod.GET, "/api/hospital/menus", admin, null))
+                                .contains("科研项目"));
+                assertEquals(
+                        40001,
+                        code(
+                                post(
+                                        Map.of(
+                                                "code",
+                                                projectCode,
+                                                "name",
+                                                "科研项目（示例）",
+                                                "leadUserId",
+                                                "999999999"),
+                                        path,
+                                        admin)));
+                assertEquals(
+                        40300,
+                        code(
+                                post(
+                                        project,
+                                        path,
+                                        loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD))));
+                Map<String, Object> result = post(project, path, admin);
+                assertEquals(0, code(result), () -> "建项失败：" + code(result));
+                Object id = data(result).get("id");
+                assertEquals(
+                        List.of(lead),
+                        root.queryForList(
+                                "SELECT user_id FROM "
+                                        + schema
+                                        + ".rs_project_member WHERE project_id=? AND member_role='LEAD'",
+                                Long.class,
+                                id));
+                assertEquals(
+                        1,
+                        root.queryForObject(
+                                "SELECT COUNT(*) FROM "
+                                        + schema
+                                        + ".rs_project_member WHERE project_id=?",
+                                Integer.class,
+                                id));
+                assertEquals(40902, code(post(project, path, admin)));
+                verifyProjectAccess(
+                        tenant, schema, projectCode, admin, path, String.valueOf(id), lead);
+            }
+        } finally {
+            for (String tenant : List.of("demoa", "demob")) {
+                long tenantId = tenant.equals("demoa") ? TENANT_A : TENANT_B;
+                String schema = "t_" + tenant;
+                post(
+                        Map.of("reason", "科研试点结束（示例）"),
+                        "/api/platform/tenants/" + tenantId + "/modules/research/close",
+                        platformToken);
+                root.update(
+                        "DELETE FROM "
+                                + schema
+                                + ".rs_project_member WHERE project_id IN (SELECT id FROM "
+                                + schema
+                                + ".rs_project WHERE code=?)",
+                        projectCode);
+                root.update("DELETE FROM " + schema + ".rs_project WHERE code=?", projectCode);
+            }
+        }
+    }
+
+    /** 同一会话跨授权变更，项目计数与详情必须同步收窄。 */
+    private void verifyProjectAccess(
+            String tenant,
+            String schema,
+            String projectCode,
+            String admin,
+            String path,
+            String projectId,
+            long doctorId) {
+        String detail = path + "/" + projectId;
+        String search = path + "?keyword=" + projectCode;
+        String doctor = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
+        assertEquals(40300, code(request(HttpMethod.GET, detail, doctor, null)));
+        assertEquals(40300, code(request(HttpMethod.GET, detail + "/protocols", doctor, null)));
+        long role =
+                root.queryForObject(
+                        "SELECT id FROM " + schema + ".sys_role WHERE code='FOLLOWUP_DOCTOR'",
+                        Long.class);
+        long nurse =
+                root.queryForObject(
+                        "SELECT id FROM " + schema + ".sys_user WHERE username='nurse.demo'",
+                        Long.class);
+        String target = detail + "/members/" + nurse;
+        try {
+            root.update(
+                    "INSERT INTO "
+                            + schema
+                            + ".sys_role_menu(role_id,menu_id) VALUES(?,9600),(?,9602),(?,9603),(?,9604),(?,9605)",
+                    role,
+                    role,
+                    role,
+                    role,
+                    role);
+            doctor = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
+            assertEquals(0, code(request(HttpMethod.GET, detail, doctor, null)));
+            assertEquals(1, data(request(HttpMethod.GET, search, doctor, null)).get("total"));
+            assertEquals(0, data(request(HttpMethod.GET, search, admin, null)).get("total"));
+            assertEquals(40400, code(request(HttpMethod.GET, detail, admin, null)));
+            assertEquals(
+                    40400, code(request(HttpMethod.PUT, target, admin, Map.of("baseVersion", 1))));
+            assertEquals(
+                    40901,
+                    code(
+                            request(
+                                    HttpMethod.DELETE,
+                                    detail + "/members/" + doctorId + "?baseVersion=1",
+                                    doctor,
+                                    null)));
+            assertEquals(
+                    40001, code(request(HttpMethod.PUT, target, doctor, Map.of("baseVersion", 0))));
+            assertEquals(
+                    2,
+                    data(request(HttpMethod.PUT, target, doctor, Map.of("baseVersion", 1)))
+                            .get("version"));
+            assertEquals(0, code(request(HttpMethod.GET, detail, admin, null)));
+            verifyProtocolVersions(
+                    schema, projectCode, projectId, detail + "/protocols", doctor, admin);
+            assertEquals(
+                    2,
+                    data(request(HttpMethod.GET, detail + "/members", doctor, null)).get("total"));
+            assertEquals(40400, code(request(HttpMethod.GET, detail + "/members", admin, null)));
+            assertEquals(
+                    40900,
+                    code(request(HttpMethod.DELETE, target + "?baseVersion=1", doctor, null)));
+            assertEquals(
+                    3,
+                    data(request(HttpMethod.DELETE, target + "?baseVersion=2", doctor, null))
+                            .get("version"));
+            assertEquals(40400, code(request(HttpMethod.GET, detail, admin, null)));
+            assertEquals(0, data(request(HttpMethod.GET, search, admin, null)).get("total"));
+        } finally {
+            root.update(
+                    "DELETE FROM "
+                            + schema
+                            + ".sys_role_menu WHERE role_id=? AND menu_id IN (9600,9602,9603,9604,9605)",
+                    role);
+        }
+    }
+
+    private static Map<?, ?> firstPageItem(Map<?, ?> response) {
+        return (Map<?, ?>) ((List<?>) data(response).get("items")).getFirst();
+    }
+
+    private void verifyProtocolVersions(
+            String schema, String code, String projectId, String path, String lead, String member) {
+        String prefix = schema + ".";
+        String fixture = "RS05-" + code;
+        root.update(
+                "INSERT INTO "
+                        + prefix
+                        + "fu_plan(code,name,version,status,start_date_field) VALUES(?,'研究计划（示例）',1,'PUBLISHED','SURGERY_DATE')",
+                fixture);
+        long plan =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "fu_plan WHERE code=?", Long.class, fixture);
+        try {
+            root.update(
+                    "INSERT INTO "
+                            + prefix
+                            + "fu_plan_node(plan_id,node_type,name,repeat_mode,repeat_count) VALUES(?,'SUBPLAN','科研子计划（示例）','FIXED',1)",
+                    plan);
+            long parent =
+                    root.queryForObject(
+                            "SELECT id FROM " + prefix + "fu_plan_node WHERE plan_id=?",
+                            Long.class,
+                            plan);
+            root.update(
+                    "INSERT INTO "
+                            + prefix
+                            + "fu_plan_node(plan_id,parent_id,node_type,name,task_type) VALUES(? ,?,'NODE','首次采集（示例）','FORM'),(?,?,'NODE','第二采集（示例）','FORM'),(?,?,'NODE','提醒（示例）','REMINDER')",
+                    plan,
+                    parent,
+                    plan,
+                    parent,
+                    plan,
+                    parent);
+            List<String> ids =
+                    root.queryForList(
+                            "SELECT id FROM "
+                                    + prefix
+                                    + "fu_plan_node WHERE plan_id=? AND node_type='NODE' ORDER BY id",
+                            String.class,
+                            plan);
+            root.update(
+                    "INSERT INTO "
+                            + prefix
+                            + "fe_form(code,name,usage_type) VALUES(?,'随访表（示例）','FOLLOWUP')",
+                    fixture);
+            root.update(
+                    "INSERT INTO " + prefix + "fe_form_version(form_code,version) VALUES(?,1)",
+                    fixture);
+            insertResearchFormField(prefix, fixture, 1, "f901");
+
+            Map<String, Object> first =
+                    Map.of(
+                            "nodeId",
+                            ids.get(0),
+                            "form",
+                            Map.of("formCode", fixture, "formVersion", 1));
+            Map<String, Object> second =
+                    Map.of(
+                            "nodeId",
+                            ids.get(1),
+                            "form",
+                            Map.of("formCode", "C_PROGRAM_FU", "formVersion", 1));
+            Map<String, Object> draft =
+                    new java.util.HashMap<>(
+                            Map.of(
+                                    "planId",
+                                    String.valueOf(plan),
+                                    "baseline",
+                                    Map.of("formCode", "A_BASELINE", "formVersion", 1),
+                                    "nodes",
+                                    List.of(first),
+                                    "baseVersion",
+                                    0));
+            assertEquals(40400, code(post(draft, path, member)));
+            Map<String, Object> created = post(draft, path, lead);
+            assertEquals(0, code(created));
+            String target = path + "/" + data(created).get("id");
+            assertEquals(40400, code(request(HttpMethod.GET, path + "/options", member, null)));
+            var options = request(HttpMethod.GET, path + "/options", lead, null);
+            assertEquals(0, code(options));
+            assertTrue(hasResearchOption(options, "plans", "id", Long.toString(plan)));
+            assertTrue(hasResearchOption(options, "nodes", "id", ids.get(2)));
+            assertTrue(hasResearchOption(options, "forms", "formCode", fixture));
+            assertEquals(40400, code(request(HttpMethod.GET, target + "/preview", member, null)));
+            var draftPreview = request(HttpMethod.GET, target + "/preview", lead, null);
+            assertEquals(0, code(draftPreview));
+            assertEquals(3, ((List<?>) data(draftPreview).get("nodes")).size());
+            assertEquals(
+                    "REMINDER",
+                    ((Map<?, ?>) ((List<?>) data(draftPreview).get("nodes")).getLast())
+                            .get("taskType"));
+            assertEquals(0, data(request(HttpMethod.GET, path, member, null)).get("total"));
+            assertEquals(40001, code(post(Map.of("baseVersion", 1), target + "/publish", lead)));
+            assertEquals(
+                    "DRAFT",
+                    firstPageItem(request(HttpMethod.GET, path, lead, null)).get("status"));
+            draft.put(
+                    "nodes",
+                    List.of(
+                            first,
+                            second,
+                            Map.of("nodeId", ids.get(2), "form", first.get("form"))));
+            draft.put("baseVersion", 1);
+            assertEquals(0, code(request(HttpMethod.PUT, target, lead, draft)));
+            assertEquals(40001, code(post(Map.of("baseVersion", 2), target + "/publish", lead)));
+            draft.put("nodes", List.of(first, second));
+            assertEquals(40900, code(request(HttpMethod.PUT, target, lead, draft)));
+            draft.put("baseVersion", 2);
+            assertEquals(0, code(request(HttpMethod.PUT, target, lead, draft)));
+            assertEquals(40400, code(post(Map.of("baseVersion", 3), target + "/publish", member)));
+            assertEquals(
+                    "PUBLISHED",
+                    data(post(Map.of("baseVersion", 3), target + "/publish", lead)).get("status"));
+            var publishedPreview = request(HttpMethod.GET, target + "/preview", member, null);
+            assertEquals(0, code(publishedPreview));
+            assertEquals(
+                    "PUBLISHED",
+                    ((Map<?, ?>) data(publishedPreview).get("protocol")).get("status"));
+            assertEquals(40901, code(request(HttpMethod.PUT, target, lead, draft)));
+            root.update(
+                    "INSERT INTO " + prefix + "fe_form_version(form_code,version) VALUES(?,2)",
+                    fixture);
+            insertResearchFormField(prefix, fixture, 2, "f902");
+
+            root.update("UPDATE " + prefix + "fe_form SET current_version=2 WHERE code=?", fixture);
+            draft.put("baseVersion", 0);
+            draft.put(
+                    "nodes",
+                    List.of(
+                            Map.of(
+                                    "nodeId",
+                                    ids.get(0),
+                                    "form",
+                                    Map.of("formCode", fixture, "formVersion", 2)),
+                            second));
+            var next = post(draft, path, lead);
+            assertEquals(0, code(next));
+            var visible = request(HttpMethod.GET, path, member, null);
+            assertEquals(1, data(visible).get("total"));
+            assertEquals(List.of(first, second), firstPageItem(visible).get("nodes"));
+            assertEquals(2, data(request(HttpMethod.GET, path, lead, null)).get("total"));
+            String nextTarget = path + "/" + data(next).get("id");
+            assertEquals(0, code(post(Map.of("baseVersion", 1), nextTarget + "/publish", lead)));
+            var latest = request(HttpMethod.GET, path, member, null);
+            assertEquals(2, data(latest).get("total"));
+            assertEquals(draft.get("nodes"), firstPageItem(latest).get("nodes"));
+            var historical = request(HttpMethod.GET, path + "?pageNo=2&pageSize=1", member, null);
+            assertEquals(data(created).get("id"), firstPageItem(historical).get("id"));
+            assertEquals(List.of(first, second), firstPageItem(historical).get("nodes"));
+
+            verifyResearchEnrollment(
+                    schema,
+                    code,
+                    projectId,
+                    member,
+                    lead,
+                    data(created).get("id"),
+                    draft,
+                    plan,
+                    ids.getFirst());
+
+            // 已存在但用途不同的表单、未发布的版本均不能作为基线。
+            for (var invalidBaseline :
+                    List.of(
+                            Map.of("formCode", "C_PROGRAM_FU", "formVersion", 1),
+                            Map.of("formCode", "A_BASELINE", "formVersion", 999999))) {
+                draft.put("baseline", invalidBaseline);
+                var invalid = post(draft, path, lead);
+                assertEquals(0, code(invalid));
+                assertEquals(
+                        40001,
+                        code(
+                                post(
+                                        Map.of("baseVersion", 1),
+                                        path + "/" + data(invalid).get("id") + "/publish",
+                                        lead)));
+            }
+            assertEquals(2, data(request(HttpMethod.GET, path, member, null)).get("total"));
+        } finally {
+            root.update("DELETE FROM " + prefix + "rs_protocol WHERE project_id=?", projectId);
+            root.update("DELETE FROM " + prefix + "fu_plan_node WHERE plan_id=?", plan);
+            root.update("DELETE FROM " + prefix + "fu_plan WHERE id=?", plan);
+            root.update(
+                    "DELETE FROM " + prefix + "fe_form_version_field WHERE form_code=?", fixture);
+            root.update("DELETE FROM " + prefix + "fe_form_version WHERE form_code=?", fixture);
+            root.update("DELETE FROM " + prefix + "fe_form WHERE code=?", fixture);
+        }
+    }
+
+    /** 两项目引用同一计划，验证并发入组、退出、历史以及普通随访路径的隔离。 */
+    private boolean hasResearchOption(
+            Map<String, Object> result, String group, String key, String value) {
+        return ((List<?>) data(result).get(group))
+                .stream()
+                        .map(item -> (Map<?, ?>) item)
+                        .anyMatch(item -> value.equals(item.get(key)));
+    }
+
+    private void insertResearchFormField(String prefix, String form, int version, String key) {
+        root.update(
+                "INSERT INTO "
+                        + prefix
+                        + "fe_form_version_field(version_id,form_code,version,field_key,field_code,label,category_key,type) SELECT id,form_code,version,?,?,'研究问题（示例）','main','text' FROM "
+                        + prefix
+                        + "fe_form_version WHERE form_code=? AND version=?",
+                key,
+                key,
+                form,
+                version);
+    }
+
+    private void verifyResearchEnrollment(
+            String schema,
+            String code,
+            String projectA,
+            String admin,
+            String doctor,
+            Object protocolA,
+            Map<String, Object> draft,
+            long plan,
+            String node) {
+        String prefix = schema + ".";
+        String projects = "/api/hospital/research/projects";
+        long lead =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "sys_user WHERE username='nurse.demo'",
+                        Long.class);
+        var projectResult =
+                post(
+                        Map.of(
+                                "code",
+                                "RS06-" + code,
+                                "name",
+                                "第二研究（示例）",
+                                "leadUserId",
+                                String.valueOf(lead)),
+                        projects,
+                        admin);
+        assertEquals(0, code(projectResult));
+        String projectB = data(projectResult).get("id").toString();
+        String b = projects + "/" + projectB;
+        String a = projects + "/" + projectA + "/enrollments";
+        String marker = "RS06-" + code;
+        var cipher =
+                com.crdp.framework.tenant.TenantContext.callAsTenant(
+                        schema.endsWith("demoa") ? TENANT_A : TENANT_B,
+                        schema.substring(2),
+                        () ->
+                                List.of(
+                                        crypto.encrypt("pt-patient-mrn", "研究病案（示例）"),
+                                        crypto.encrypt("pt-patient-name", "研究患者（示例）")));
+        root.update(
+                "INSERT INTO "
+                        + prefix
+                        + "pt_patient(mrn_cipher,mrn_blind,name_cipher,name_blind,gender,ward_id,surgery_date) VALUES(?,?,?,?,'F',1,CURRENT_DATE)",
+                cipher.get(0),
+                marker,
+                cipher.get(1),
+                marker);
+        long patient =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "pt_patient WHERE mrn_blind=?",
+                        Long.class,
+                        marker);
+        String history = "/api/hospital/research/patients/" + patient + "/enrollments";
+        try {
+            var vb = post(draft, b + "/protocols", admin);
+            Object protocolB = data(vb).get("id");
+            assertEquals(
+                    0,
+                    code(
+                            post(
+                                    Map.of("baseVersion", 1),
+                                    b + "/protocols/" + protocolB + "/publish",
+                                    admin)));
+            Map<String, Object> payload = Map.of("protocolId", protocolA, "patientId", patient);
+            assertEquals(
+                    40400,
+                    code(post(Map.of("protocolId", protocolB, "patientId", patient), a, admin)));
+            assertEquals(
+                    40400,
+                    code(
+                            post(
+                                    Map.of("protocolId", protocolA, "patientId", Long.MAX_VALUE),
+                                    a,
+                                    admin)));
+            // 同一患者的普通计划与两个使用同族计划的研究同时存在。
+            root.update(
+                    "INSERT INTO "
+                            + prefix
+                            + "fu_enrollment(patient_id,plan_id,plan_code) SELECT ?,id,code FROM "
+                            + prefix
+                            + "fu_plan WHERE id=?",
+                    patient,
+                    plan);
+            var simultaneous =
+                    java.util.concurrent.CompletableFuture.supplyAsync(
+                            () -> post(payload, a, admin));
+            var second = post(payload, a, admin);
+            var first = simultaneous.join();
+            assertEquals(java.util.Set.of(0, 40902), java.util.Set.of(code(first), code(second)));
+            String a1 = data(code(first) == 0 ? first : second).get("id").toString();
+            var joinedB =
+                    post(
+                            Map.of("patientId", patient, "protocolId", protocolB),
+                            b + "/enrollments",
+                            admin);
+            assertEquals(0, code(joinedB));
+            String baselineA = history + "/" + a1 + "/baseline";
+            String baselineB = history + "/" + data(joinedB).get("id") + "/baseline";
+            verifyResearchBaseline(baselineA, baselineB, admin, doctor);
+
+            assertEquals(2, data(request(HttpMethod.GET, history, admin, null)).get("total"));
+            assertEquals(
+                    1,
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM "
+                                    + prefix
+                                    + "fu_legacy_enrollment WHERE patient_id=?",
+                            Integer.class,
+                            patient));
+            assertEquals(
+                    6,
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM "
+                                    + prefix
+                                    + "fu_task WHERE patient_id=? AND research_project_id IS NOT NULL",
+                            Integer.class,
+                            patient));
+            assertEquals(
+                    0,
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM " + prefix + "fu_legacy_task WHERE patient_id=?",
+                            Integer.class,
+                            patient));
+            assertEquals(
+                    List.of(1, 2),
+                    root.queryForList(
+                            "SELECT form_version FROM "
+                                    + prefix
+                                    + "fu_task WHERE patient_id=? AND node_id=? ORDER BY id",
+                            Integer.class,
+                            patient,
+                            node));
+            assertEquals(
+                    2,
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM "
+                                    + prefix
+                                    + "fu_task WHERE patient_id=? AND task_type='REMINDER' AND form_code IS NULL AND form_version IS NULL",
+                            Integer.class,
+                            patient));
+            assertEquals(
+                    40400,
+                    code(
+                            post(
+                                    Map.of("baseVersion", 1),
+                                    b + "/enrollments/" + a1 + "/exit",
+                                    admin)));
+            assertEquals(
+                    40900, code(post(Map.of("baseVersion", 2), a + "/" + a1 + "/exit", admin)));
+            assertEquals(
+                    "EXITED",
+                    data(post(Map.of("baseVersion", 1), a + "/" + a1 + "/exit", admin))
+                            .get("status"));
+            assertEquals(
+                    List.of(
+                            "PENDING",
+                            "PENDING",
+                            "PENDING",
+                            "TERMINATED",
+                            "TERMINATED",
+                            "TERMINATED"),
+                    root.queryForList(
+                            "SELECT status FROM "
+                                    + prefix
+                                    + "fu_task WHERE patient_id=? ORDER BY status",
+                            String.class,
+                            patient));
+            java.time.LocalDate today =
+                    com.crdp.followup.plan.domain.PlanDateCalculator.businessToday(
+                            java.time.Instant.now());
+            root.update(
+                    "UPDATE " + prefix + "pt_patient SET surgery_date=? WHERE id=?",
+                    today.minusDays(1),
+                    patient);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                assertTrue(
+                        researchScheduling.runForDate(today).stream()
+                                .allMatch(com.crdp.framework.job.TenantJobResult::success));
+                assertEquals(
+                        3,
+                        root.queryForObject(
+                                "SELECT COUNT(*) FROM "
+                                        + prefix
+                                        + "fu_task WHERE patient_id=? AND research_project_id=? AND plan_date=?",
+                                Integer.class,
+                                patient,
+                                projectB,
+                                today.minusDays(1)));
+                assertEquals(
+                        3,
+                        root.queryForObject(
+                                "SELECT COUNT(*) FROM "
+                                        + prefix
+                                        + "fu_task WHERE patient_id=? AND research_project_id=? AND plan_date=?",
+                                Integer.class,
+                                patient,
+                                projectA,
+                                today));
+            }
+            assertTrue(
+                    root.queryForObject(
+                                    "SELECT COUNT(*) FROM "
+                                            + prefix
+                                            + "sys_outbox "
+                                            + "WHERE event_type='ResearchTaskOverdue' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.taskId')) AS UNSIGNED) IN "
+                                            + "(SELECT id FROM "
+                                            + prefix
+                                            + "fu_task WHERE patient_id=? AND research_project_id=?)",
+                                    Integer.class,
+                                    patient,
+                                    projectB)
+                            > 0,
+                    "过期的研究采集任务产生逾期事件");
+            root.update(
+                    "UPDATE " + prefix + "pt_patient SET surgery_date=? WHERE id=?",
+                    today,
+                    patient);
+            String optionsPath =
+                    "/api/hospital/research/patients/" + patient + "/enrollment-options";
+            var available = request(HttpMethod.GET, optionsPath, admin, null);
+            assertEquals(0, code(available));
+            assertTrue(
+                    dataItems(available).stream()
+                            .anyMatch(item -> projectA.equals(item.get("projectId"))));
+            assertFalse(
+                    dataItems(available).stream()
+                            .anyMatch(item -> projectB.equals(item.get("projectId"))));
+            assertEquals(40300, code(request(HttpMethod.GET, optionsPath, doctor, null)));
+            var rejoined = post(payload, a, admin);
+            assertEquals(0, code(rejoined));
+            assertFalse(a1.equals(data(rejoined).get("id")));
+            assertTrue(data(rejoined).get("projectName") instanceof String);
+            assertFalse(
+                    dataItems(request(HttpMethod.GET, optionsPath, admin, null)).stream()
+                            .anyMatch(item -> projectA.equals(item.get("projectId"))));
+
+            assertEquals(
+                    40901,
+                    code(
+                            request(
+                                    HttpMethod.PUT,
+                                    baselineA + "/sections/case/draft",
+                                    admin,
+                                    Map.of(
+                                            "baseVersion",
+                                            1,
+                                            "changes",
+                                            Map.of("f034", "结束后（示例）")))));
+            assertEquals(
+                    null,
+                    baselineValue(
+                            request(
+                                    HttpMethod.GET,
+                                    history + "/" + data(rejoined).get("id") + "/baseline",
+                                    admin,
+                                    null)));
+
+            assertEquals(3, data(request(HttpMethod.GET, history, admin, null)).get("total"));
+            assertEquals(40300, code(request(HttpMethod.GET, history, doctor, null)));
+            long role =
+                    root.queryForObject(
+                            "SELECT id FROM " + prefix + "sys_role WHERE code='FOLLOWUP_DOCTOR'",
+                            Long.class);
+            root.update(
+                    "INSERT INTO "
+                            + prefix
+                            + "sys_role_menu(role_id,menu_id) VALUES(?,9606),(?,9609),(?,9612)",
+                    role,
+                    role,
+                    role);
+            try {
+                String scopedDoctor =
+                        loginHospital2(schema.substring(2), "doctor.demo", DEMO_PASSWORD);
+                assertEquals(0, code(request(HttpMethod.GET, baselineA, scopedDoctor, null)));
+                assertEquals(40400, code(request(HttpMethod.GET, baselineB, scopedDoctor, null)));
+                String recordsA = baselineA.replace("/baseline", "/records");
+                String recordsB = baselineB.replace("/baseline", "/records");
+                assertEquals(0, code(request(HttpMethod.GET, recordsA, scopedDoctor, null)));
+                assertEquals(40400, code(request(HttpMethod.GET, recordsB, scopedDoctor, null)));
+
+                assertEquals(
+                        40300,
+                        code(
+                                request(
+                                        HttpMethod.GET,
+                                        recordsA.replace("/records", "/contacts"),
+                                        scopedDoctor,
+                                        null)));
+                assertEquals(
+                        40300,
+                        code(
+                                request(
+                                        HttpMethod.GET,
+                                        projects + "/" + projectA + "/imports/1",
+                                        scopedDoctor,
+                                        null)));
+
+                var scopedHistory = request(HttpMethod.GET, history, scopedDoctor, null);
+                assertEquals(0, code(scopedHistory));
+                assertEquals(2, data(scopedHistory).get("total"));
+                assertEquals(projectA, firstPageItem(scopedHistory).get("projectId"));
+                root.update(
+                        "INSERT INTO "
+                                + prefix
+                                + "ward(code,name,status) VALUES(?,'其他病区（示例）','ENABLED')",
+                        marker);
+                try {
+                    root.update(
+                            "UPDATE "
+                                    + prefix
+                                    + "pt_patient SET ward_id=(SELECT id FROM "
+                                    + prefix
+                                    + "ward WHERE code=?) WHERE id=?",
+                            marker,
+                            patient);
+                    assertEquals(40400, code(request(HttpMethod.GET, history, scopedDoctor, null)));
+                    assertEquals(
+                            40400, code(request(HttpMethod.GET, baselineA, scopedDoctor, null)));
+                    assertEquals(
+                            40400, code(request(HttpMethod.GET, recordsA, scopedDoctor, null)));
+                } finally {
+                    root.update(
+                            "UPDATE " + prefix + "pt_patient SET ward_id=1 WHERE id=?", patient);
+                    root.update("DELETE FROM " + prefix + "ward WHERE code=?", marker);
+                }
+            } finally {
+                root.update(
+                        "DELETE FROM "
+                                + prefix
+                                + "sys_role_menu WHERE role_id=? AND menu_id IN (9606,9609,9612)",
+                        role);
+            }
+
+            assertEquals(
+                    2,
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM "
+                                    + prefix
+                                    + "fu_enrollment WHERE plan_id=? AND patient_id=? AND status='ACTIVE' AND research_enrollment_id IS NOT NULL",
+                            Integer.class,
+                            plan,
+                            patient));
+            assertTrue(
+                    researchScheduling.runForDate(today).stream()
+                            .allMatch(com.crdp.framework.job.TenantJobResult::success));
+            verifyResearchRecords(
+                    history + "/" + data(rejoined).get("id"),
+                    history + "/" + data(joinedB).get("id"),
+                    admin,
+                    node,
+                    today,
+                    prefix,
+                    patient);
+        } finally {
+            for (String table :
+                    List.of(
+                            "rpt_report_file",
+                            "rpt_report_link",
+                            "rpt_indicator_value",
+                            "rpt_report")) {
+                root.update("DELETE FROM " + prefix + table + " WHERE patient_id=?", patient);
+            }
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + "sys_file WHERE research_enrollment_id IN (SELECT id FROM "
+                            + prefix
+                            + "rs_enrollment WHERE patient_id=?)",
+                    patient);
+            String exportIds =
+                    "SELECT x.export_id FROM "
+                            + prefix
+                            + "rs_stats_export x JOIN "
+                            + prefix
+                            + "rs_enrollment e ON e.project_id=x.project_id WHERE e.patient_id=?";
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + "job_export_approval WHERE export_id IN ("
+                            + exportIds
+                            + ")",
+                    patient);
+            root.update(
+                    "DELETE FROM " + prefix + "job_export WHERE id IN (" + exportIds + ")",
+                    patient);
+            String importProjects =
+                    "SELECT project_id FROM " + prefix + "rs_enrollment WHERE patient_id=?";
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + "rs_import_row WHERE job_id IN "
+                            + "(SELECT id FROM "
+                            + prefix
+                            + "rs_import_job WHERE project_id IN ("
+                            + importProjects
+                            + "))",
+                    patient);
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + "rs_import_job WHERE project_id IN ("
+                            + importProjects
+                            + ")",
+                    patient);
+            root.update("DELETE FROM " + prefix + "rs_contact_log WHERE patient_id=?", patient);
+            root.update("DELETE FROM " + prefix + "fu_record WHERE patient_id=?", patient);
+            for (String table : List.of("ntf_message", "ntf_send_log")) {
+                root.update(
+                        "DELETE FROM "
+                                + prefix
+                                + table
+                                + " WHERE research_task_id IN "
+                                + "(SELECT id FROM "
+                                + prefix
+                                + "fu_task WHERE patient_id=?)",
+                        patient);
+            }
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + "sys_outbox WHERE event_type IN ('ResearchTaskOpened','ResearchTaskOverdue')"
+                            + " AND JSON_EXTRACT(payload,'$.taskId') IN (SELECT id FROM "
+                            + prefix
+                            + "fu_task WHERE patient_id=?)",
+                    patient);
+            root.update("DELETE FROM " + prefix + "fu_task WHERE patient_id=?", patient);
+            root.update("DELETE FROM " + prefix + "fu_enrollment WHERE patient_id=?", patient);
+            for (String table : List.of("rs_baseline_section", "rs_baseline_lock")) {
+                root.update(
+                        "DELETE FROM "
+                                + prefix
+                                + table
+                                + " WHERE enrollment_id IN (SELECT id FROM "
+                                + prefix
+                                + "rs_enrollment WHERE patient_id=?)",
+                        patient);
+            }
+            root.update("DELETE FROM " + prefix + "rs_enrollment WHERE patient_id=?", patient);
+            root.update("DELETE FROM " + prefix + "pt_patient WHERE id=?", patient);
+            root.update("DELETE FROM " + prefix + "rs_protocol WHERE project_id=?", projectB);
+            root.update("DELETE FROM " + prefix + "rs_project_member WHERE project_id=?", projectB);
+            root.update("DELETE FROM " + prefix + "rs_project WHERE id=?", projectB);
+        }
+    }
+
+    private void verifyResearchRecords(
+            String a,
+            String b,
+            String token,
+            String node,
+            java.time.LocalDate today,
+            String prefix,
+            long patient) {
+        String day = today.toString();
+        String query = "/records/backfill-candidates?nodeId=" + node + "&visitDate=" + day;
+        var aCandidates = dataItems(request(HttpMethod.GET, a + query, token, null));
+        var bCandidates = dataItems(request(HttpMethod.GET, b + query, token, null));
+        assertEquals(1, aCandidates.size());
+        assertEquals(1, bCandidates.size());
+        Object aTask = aCandidates.getFirst().get("id");
+        Object bTask = bCandidates.getFirst().get("id");
+        verifyResearchNotices(a, b, aTask, bTask, prefix, token);
+
+        assertEquals(
+                40400,
+                code(
+                        post(
+                                Map.of("nodeId", node, "visitDate", day, "taskId", aTask),
+                                b + "/records/backfill",
+                                token)));
+        assertEquals(40400, code(post(Map.of(), b + "/tasks/" + aTask + "/record", token)));
+
+        var opened = post(Map.of(), a + "/tasks/" + aTask + "/record", token);
+        assertEquals(0, code(opened));
+        String recordId = data(opened).get("id").toString();
+        assertEquals(1, data(opened).get("formVersion"));
+        assertEquals(
+                recordId, data(post(Map.of(), a + "/tasks/" + aTask + "/record", token)).get("id"));
+        assertEquals(40400, code(request(HttpMethod.GET, b + "/records/" + recordId, token, null)));
+        String record = a + "/records/" + recordId;
+        assertEquals(
+                40001,
+                code(
+                        request(
+                                HttpMethod.PUT,
+                                record + "/draft",
+                                token,
+                                Map.of("baseVersion", 0, "changes", Map.of("f902", "新版答案（示例）")))));
+        Map<String, Object> oldAnswer = Map.of("f901", "旧版答案（示例）");
+        assertEquals(
+                1,
+                data(request(
+                                HttpMethod.PUT,
+                                record + "/draft",
+                                token,
+                                Map.of("baseVersion", 0, "changes", oldAnswer)))
+                        .get("version"));
+        assertEquals(
+                40900,
+                code(
+                        request(
+                                HttpMethod.PUT,
+                                record + "/draft",
+                                token,
+                                Map.of("baseVersion", 0, "changes", oldAnswer))));
+        Map<String, Object> submission =
+                Map.of("baseVersion", 1, "visitDate", day, "data", oldAnswer);
+        var submitted = post(submission, record + "/submit", token);
+        assertEquals(0, code(submitted));
+        assertEquals(
+                data(submitted).get("record"),
+                data(post(submission, record + "/submit", token)).get("record"));
+        var detail = data(request(HttpMethod.GET, record, token, null));
+        assertEquals(oldAnswer, detail.get("data"));
+        assertEquals(true, detail.get("active"));
+        assertTrue(detail.get("projectName") instanceof String);
+        assertEquals("首次采集（示例）", ((Map<?, ?>) detail.get("record")).get("nodeName"));
+
+        assertEquals(
+                "COMPLETED",
+                ((List<?>) data(request(HttpMethod.GET, a + "/tasks", token, null)).get("items"))
+                        .stream()
+                                .map(x -> (Map<?, ?>) x)
+                                .filter(x -> aTask.equals(x.get("id")))
+                                .findFirst()
+                                .orElseThrow()
+                                .get("status"));
+
+        var backfill =
+                post(
+                        Map.of("nodeId", node, "visitDate", day, "taskId", bTask),
+                        b + "/records/backfill",
+                        token);
+        assertEquals(0, code(backfill));
+        assertEquals(2, data(backfill).get("formVersion"));
+        assertEquals(bTask, data(backfill).get("taskId"));
+        String backfillPath = b + "/records/" + data(backfill).get("id");
+        assertEquals(null, data(request(HttpMethod.GET, backfillPath + "/previous", token, null)));
+        assertEquals(
+                0,
+                code(
+                        post(
+                                Map.of("baseVersion", 0, "data", Map.of("f902", "本项目补录（示例）")),
+                                backfillPath + "/submit",
+                                token)));
+        var temporary =
+                post(Map.of("nodeId", node, "planDate", day), b + "/tasks/temporary", token);
+        assertEquals(0, code(temporary));
+        assertEquals(2, data(temporary).get("formVersion"));
+        var extra = post(Map.of(), b + "/tasks/" + data(temporary).get("id") + "/record", token);
+        assertEquals(0, code(extra));
+        assertEquals(
+                Map.of("f902", "本项目补录（示例）"),
+                data(request(
+                                HttpMethod.GET,
+                                b + "/records/" + data(extra).get("id") + "/previous",
+                                token,
+                                null))
+                        .get("data"));
+        assertEquals(
+                40400,
+                code(
+                        request(
+                                HttpMethod.GET,
+                                "/api/hospital/followup/records/" + recordId,
+                                token,
+                                null)));
+
+        verifyResearchContacts(a, b, aTask, token);
+        verifyResearchImports(a, b, node, day, prefix, patient, token);
+        verifyResearchComparison(
+                backfillPath,
+                b + "/records/" + data(extra).get("id"),
+                String.valueOf(data(extra).get("formCode")),
+                prefix,
+                token);
+
+        verifyResearchStatistics(a, b, prefix, patient, token);
+
+        verifyResearchReports(
+                record,
+                b + "/records/" + data(extra).get("id"),
+                token,
+                prefix,
+                patient,
+                day,
+                String.valueOf(data(extra).get("formCode")));
+    }
+
+    private void verifyResearchStatistics(
+            String a, String b, String prefix, long patient, String admin) {
+        String tenant = prefix.substring(2, prefix.length() - 1);
+        long aProject = enrollmentProject(a, prefix);
+        long bProject = enrollmentProject(b, prefix);
+        String rootPath = "/api/hospital/research/projects/";
+        String aStats = rootPath + aProject + "/statistics";
+        String bStats = rootPath + bProject + "/statistics";
+        var aSummary = data(request(HttpMethod.GET, aStats, admin, null));
+        var bSummary = data(request(HttpMethod.GET, bStats, admin, null));
+        assertEquals(Map.of("patients", 1, "enrollments", 2, "visits", 1), aSummary);
+        assertEquals(Map.of("patients", 1, "enrollments", 1, "visits", 2), bSummary);
+        for (var metric : List.of("PATIENTS", "ENROLLMENTS", "VISITS")) {
+            var drill = request(HttpMethod.GET, aStats + "/drill?metric=" + metric, admin, null);
+            var items = pageItems(drill);
+            assertEquals(
+                    aSummary.get(metric.toLowerCase(java.util.Locale.ROOT)),
+                    data(drill).get("total"));
+            assertEquals(((Number) data(drill).get("total")).intValue(), items.size());
+        }
+        var enrollments =
+                pageItems(
+                        request(HttpMethod.GET, aStats + "/drill?metric=ENROLLMENTS", admin, null));
+        assertEquals(
+                java.util.Set.of("EXITED", "ACTIVE"),
+                enrollments.stream()
+                        .map(row -> ((Map<?, ?>) row).get("status"))
+                        .collect(java.util.stream.Collectors.toSet()));
+        var options = data(request(HttpMethod.GET, aStats + "/filters", admin, null));
+        var workload = dataItems(request(HttpMethod.GET, aStats + "/doctor-workload", admin, null));
+        assertEquals(1, workload.size());
+        var doctorGroup = workload.getFirst();
+        assertEquals(aSummary.get("patients"), doctorGroup.get("patients"));
+        assertEquals(aSummary.get("visits"), doctorGroup.get("visits"));
+        assertEquals(
+                aSummary,
+                data(
+                        request(
+                                HttpMethod.GET,
+                                aStats + "?doctorId=" + doctorGroup.get("doctorId"),
+                                admin,
+                                null)));
+        var protocols = (List<?>) options.get("protocols");
+        assertEquals(1, protocols.size());
+        String protocol = ((Map<?, ?>) protocols.getFirst()).get("id").toString();
+        var bProtocols =
+                (List<?>)
+                        data(request(HttpMethod.GET, bStats + "/filters", admin, null))
+                                .get("protocols");
+        String bProtocol = ((Map<?, ?>) bProtocols.getFirst()).get("id").toString();
+        assertEquals(
+                aSummary,
+                data(request(HttpMethod.GET, aStats + "?protocolId=" + protocol, admin, null)));
+        assertEquals(
+                Map.of("patients", 0, "enrollments", 0, "visits", 0),
+                data(request(HttpMethod.GET, aStats + "?protocolId=" + bProtocol, admin, null)));
+        assertEquals(
+                40001,
+                code(request(HttpMethod.GET, aStats + "/drill?metric=UNKNOWN", admin, null)));
+
+        String doctor = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
+        assertEquals(40300, code(request(HttpMethod.GET, aStats, doctor, null)));
+        String export = aStats + "/exports";
+        assertEquals(40304, code(post(Map.of("metric", "VISITS"), export, admin)));
+        String direct = submitResearchExport(export, admin, "VISITS", protocol, "GENERATING");
+        var generated = waitForResearchExport(export + "/" + direct, admin);
+        assertEquals(1, generated.get("rowCount"));
+        assertEquals(
+                40400, code(request(HttpMethod.GET, bStats + "/exports/" + direct, admin, null)));
+        var directFile =
+                researchExportRequest(
+                        HttpMethod.GET,
+                        export + "/" + direct + "/download",
+                        admin,
+                        null,
+                        byte[].class);
+        assertEquals(200, directFile.getStatusCode().value());
+        String body =
+                new String(
+                        java.util.Objects.requireNonNull(directFile.getBody()),
+                        java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(
+                body.contains("表单版本")
+                        && body.contains("字段值和单位")
+                        && body.contains("f901")
+                        && body.contains("旧版答案（示例）"));
+        assertFalse(body.contains("本项目补录（示例）"));
+        assertFalse(body.contains("研究患者（示例）"));
+        assertFalse(body.contains("研究病案（示例）"));
+
+        long role =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "sys_role WHERE code='FOLLOWUP_DOCTOR'",
+                        Long.class);
+        root.update(
+                "INSERT INTO " + prefix + "sys_role_menu(role_id,menu_id) VALUES(?,9621),(?,9622)",
+                role,
+                role);
+        try {
+            String member = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
+            assertEquals(aSummary, data(request(HttpMethod.GET, aStats, member, null)));
+            assertEquals(40400, code(request(HttpMethod.GET, bStats + "/filters", member, null)));
+            String pending =
+                    submitResearchExport(
+                            export, member, "ENROLLMENTS", protocol, "PENDING_APPROVAL");
+            String approvals = aStats + "/export-approvals";
+            assertTrue(
+                    pageHasId(
+                            request(HttpMethod.GET, approvals, admin, null),
+                            Long.parseLong(pending)));
+            assertEquals(
+                    40901,
+                    code(
+                            researchExportRequest(
+                                            HttpMethod.GET,
+                                            export + "/" + pending + "/download",
+                                            member,
+                                            null,
+                                            Map.class)
+                                    .getBody()));
+            var approved = post(Map.of(), approvals + "/" + pending + "/approve", admin);
+            assertEquals(0, code(approved));
+            assertEquals("GENERATING", data(approved).get("status"));
+            assertEquals(2, waitForResearchExport(export + "/" + pending, member).get("rowCount"));
+            assertEquals(40400, code(request(HttpMethod.GET, export + "/" + pending, admin, null)));
+            String removedBeforeGeneration =
+                    submitResearchExport(export, member, "VISITS", protocol, "PENDING_APPROVAL");
+            String wardCode = "RS13-" + aProject;
+            root.update(
+                    "INSERT INTO "
+                            + prefix
+                            + "ward(code,name,status) VALUES(?,'其他病区（示例）','ENABLED')",
+                    wardCode);
+            try {
+                root.update(
+                        "UPDATE "
+                                + prefix
+                                + "pt_patient SET ward_id=(SELECT id FROM "
+                                + prefix
+                                + "ward WHERE code=?) WHERE id=?",
+                        wardCode,
+                        patient);
+                assertEquals(
+                        Map.of("patients", 0, "enrollments", 0, "visits", 0),
+                        data(request(HttpMethod.GET, aStats, member, null)));
+                assertEquals(
+                        0,
+                        code(
+                                post(
+                                        Map.of(),
+                                        approvals + "/" + removedBeforeGeneration + "/approve",
+                                        admin)));
+                assertResearchExportFailed(prefix, removedBeforeGeneration);
+                assertEquals(
+                        Map.of("protocols", List.of(), "wards", List.of(), "doctors", List.of()),
+                        data(request(HttpMethod.GET, aStats + "/filters", member, null)));
+                assertEquals(
+                        40400, code(request(HttpMethod.GET, export + "/" + pending, member, null)));
+                assertEquals(
+                        40400,
+                        code(
+                                researchExportRequest(
+                                                HttpMethod.GET,
+                                                export + "/" + pending + "/download",
+                                                member,
+                                                null,
+                                                Map.class)
+                                        .getBody()));
+            } finally {
+                root.update("UPDATE " + prefix + "pt_patient SET ward_id=1 WHERE id=?", patient);
+                root.update("DELETE FROM " + prefix + "ward WHERE code=?", wardCode);
+            }
+        } finally {
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + "sys_role_menu WHERE role_id=? AND menu_id IN (9621,9622)",
+                    role);
+        }
+
+        long adminId =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "sys_user WHERE username='nurse.demo'",
+                        Long.class);
+        String memberRole =
+                root.queryForObject(
+                        "SELECT member_role FROM "
+                                + prefix
+                                + "rs_project_member WHERE project_id=? AND user_id=?",
+                        String.class,
+                        aProject,
+                        adminId);
+        root.update(
+                "DELETE FROM " + prefix + "rs_project_member WHERE project_id=? AND user_id=?",
+                aProject,
+                adminId);
+        try {
+            assertEquals(40400, code(request(HttpMethod.GET, aStats, admin, null)));
+            assertEquals(
+                    40400,
+                    code(
+                            researchExportRequest(
+                                            HttpMethod.GET,
+                                            export + "/" + direct + "/download",
+                                            admin,
+                                            null,
+                                            Map.class)
+                                    .getBody()));
+            assertEquals(bSummary, data(request(HttpMethod.GET, bStats, admin, null)));
+        } finally {
+            root.update(
+                    "INSERT INTO "
+                            + prefix
+                            + "rs_project_member(project_id,user_id,member_role) VALUES(?,?,?)",
+                    aProject,
+                    adminId,
+                    memberRole);
+        }
+    }
+
+    private String submitResearchExport(
+            String path, String actor, String metric, String protocol, String status) {
+        var response =
+                researchExportRequest(
+                                HttpMethod.POST,
+                                path,
+                                actor,
+                                Map.of(
+                                        "metric",
+                                        metric,
+                                        "protocolId",
+                                        protocol,
+                                        "reason",
+                                        "研究核对（示例）"),
+                                Map.class)
+                        .getBody();
+        assertEquals(0, code(response));
+        assertEquals(status, data(response).get("status"));
+        return data(response).get("id").toString();
+    }
+
+    private Map<String, Object> waitForResearchExport(String path, String actor) {
+        for (int attempt = 0; attempt < 80; attempt++) {
+            var response = request(HttpMethod.GET, path, actor, null);
+            assertEquals(0, code(response));
+            var job = data(response);
+            if ("READY".equals(job.get("status"))) return job;
+            assertEquals("GENERATING", job.get("status"), () -> "导出状态：" + job);
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(ex);
+            }
+        }
+        throw new AssertionError("等待研究导出超时");
+    }
+
+    private void assertResearchExportFailed(String prefix, String id) {
+        for (int attempt = 0; attempt < 80; attempt++) {
+            String state =
+                    root.queryForObject(
+                            "SELECT status FROM " + prefix + "job_export WHERE id=?",
+                            String.class,
+                            id);
+            if ("FAILED".equals(state)) return;
+            assertEquals("GENERATING", state);
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(ex);
+            }
+        }
+        throw new AssertionError("等待研究导出授权失败超时");
+    }
+
+    private <T> org.springframework.http.ResponseEntity<T> researchExportRequest(
+            HttpMethod method,
+            String path,
+            String token,
+            Map<String, Object> body,
+            Class<T> responseType) {
+        var challenge = post(Map.of("password", DEMO_PASSWORD), "/api/hospital/auth/reauth", token);
+        assertEquals(0, code(challenge));
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+        headers.set("X-Reauth-Token", data(challenge).get("reauthToken").toString());
+        if (body != null) headers.setContentType(MediaType.APPLICATION_JSON);
+        return rest.exchange(path, method, new HttpEntity<>(body, headers), responseType);
+    }
+
+    private void verifyResearchNotices(
+            String a, String b, Object aTask, Object bTask, String prefix, String token) {
+        long user =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "sys_user WHERE username='nurse.demo'",
+                        Long.class);
+        long aProject = enrollmentProject(a, prefix);
+        long bProject = enrollmentProject(b, prefix);
+        String work = "/api/hospital/research/projects/";
+        String tasks = "/api/hospital/research/tasks/";
+        String inbox = "/api/hospital/notify/messages";
+        String logs = "/api/hospital/notify/send-logs";
+        var oldOwners =
+                root.query(
+                        "SELECT assignee_id FROM "
+                                + prefix
+                                + "fu_task WHERE id IN (?,?) ORDER BY id",
+                        (rs, n) -> rs.getObject(1, Long.class),
+                        aTask,
+                        bTask);
+        String firstId =
+                Long.parseLong(aTask.toString()) < Long.parseLong(bTask.toString())
+                        ? aTask.toString()
+                        : bTask.toString();
+        String secondId = firstId.equals(aTask.toString()) ? bTask.toString() : aTask.toString();
+        root.update(
+                "UPDATE " + prefix + "fu_task SET assignee_id=? WHERE id IN (?,?)",
+                user,
+                aTask,
+                bTask);
+        try {
+            assertTrue(
+                    workHasTask(
+                            request(
+                                    HttpMethod.GET,
+                                    work + aProject + "/dashboard/tasks",
+                                    token,
+                                    null),
+                            aTask));
+            assertTrue(
+                    workHasTask(
+                            request(
+                                    HttpMethod.GET,
+                                    work + bProject + "/dashboard/tasks",
+                                    token,
+                                    null),
+                            bTask));
+            assertEquals(0, code(request(HttpMethod.GET, tasks + aTask, token, null)));
+            assertEquals(0, code(request(HttpMethod.GET, tasks + bTask, token, null)));
+            long openEvents =
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM "
+                                    + prefix
+                                    + "sys_outbox"
+                                    + " WHERE event_type='ResearchTaskOpened' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.taskId')) AS UNSIGNED) IN (?,?)",
+                            Long.class,
+                            aTask,
+                            bTask);
+            assertTrue(openEvents >= 2, "排期创建两条研究任务开启事件");
+            var eventA = dispatchResearchNotice(prefix, aTask);
+            var eventB = dispatchResearchNotice(prefix, bTask);
+            long messageA = noticeId(prefix, eventA, user, "ntf_message");
+            long messageB = noticeId(prefix, eventB, user, "ntf_message");
+            long logA = noticeId(prefix, eventA, user, "ntf_send_log");
+            long logB = noticeId(prefix, eventB, user, "ntf_send_log");
+            var before = request(HttpMethod.GET, inbox + "?pageSize=100", token, null);
+            assertTrue(pageHasId(before, messageA));
+            assertTrue(pageHasId(before, messageB));
+            var beforeLogs =
+                    post(Map.of("pageSize", 100, "recipientId", user), logs + "/search", token);
+            assertTrue(pageHasId(beforeLogs, logA));
+            var unread = data(request(HttpMethod.GET, inbox + "/unread-count", token, null));
+            long beforeUnread = ((Number) unread.get("unread")).longValue();
+            String originalRole =
+                    root.queryForObject(
+                            "SELECT member_role FROM "
+                                    + prefix
+                                    + "rs_project_member WHERE project_id=? AND user_id=?",
+                            String.class,
+                            aProject,
+                            user);
+            root.update(
+                    "DELETE FROM " + prefix + "rs_project_member WHERE project_id=? AND user_id=?",
+                    aProject,
+                    user);
+            try {
+                var after = request(HttpMethod.GET, inbox + "?pageSize=100", token, null);
+                assertFalse(pageHasId(after, messageA));
+                assertTrue(pageHasId(after, messageB));
+                assertTrue(
+                        ((Number) data(after).get("total")).longValue()
+                                < ((Number) data(before).get("total")).longValue());
+                var afterUnread =
+                        data(request(HttpMethod.GET, inbox + "/unread-count", token, null));
+                assertTrue(((Number) afterUnread.get("unread")).longValue() < beforeUnread);
+                assertEquals(40400, code(post(Map.of(), inbox + "/" + messageA + "/read", token)));
+                assertEquals(40400, code(request(HttpMethod.GET, tasks + aTask, token, null)));
+                assertEquals(
+                        40400,
+                        code(
+                                request(
+                                        HttpMethod.GET,
+                                        work + aProject + "/dashboard/tasks",
+                                        token,
+                                        null)));
+                assertTrue(
+                        workHasTask(
+                                request(
+                                        HttpMethod.GET,
+                                        work + bProject + "/dashboard/tasks",
+                                        token,
+                                        null),
+                                bTask));
+                var afterLogs =
+                        post(Map.of("pageSize", 100, "recipientId", user), logs + "/search", token);
+                assertFalse(pageHasId(afterLogs, logA));
+                assertTrue(pageHasId(afterLogs, logB));
+                assertEquals(40400, code(post(Map.of(), logs + "/" + logA + "/retry", token)));
+                var removedEvent = dispatchResearchNotice(prefix, aTask);
+                assertEquals(
+                        0,
+                        root.queryForObject(
+                                "SELECT COUNT(*) FROM " + prefix + "ntf_message WHERE dedup_key=?",
+                                Integer.class,
+                                removedEvent + ":" + user + ":INBOX"));
+            } finally {
+                root.update(
+                        "INSERT INTO "
+                                + prefix
+                                + "rs_project_member(project_id,user_id,member_role) VALUES(?,?,?)",
+                        aProject,
+                        user,
+                        originalRole);
+            }
+        } finally {
+            root.update(
+                    "UPDATE " + prefix + "fu_task SET assignee_id=? WHERE id=?",
+                    oldOwners.get(0),
+                    firstId);
+            root.update(
+                    "UPDATE " + prefix + "fu_task SET assignee_id=? WHERE id=?",
+                    oldOwners.get(1),
+                    secondId);
+        }
+    }
+
+    private boolean workHasTask(Map<String, Object> response, Object task) {
+        return pageItems(response).stream()
+                .map(row -> (Map<?, ?>) row)
+                .anyMatch(row -> task.toString().equals(String.valueOf(row.get("taskId"))));
+    }
+
+    private long dispatchResearchNotice(String prefix, Object task) {
+        var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        String payload = "{\"taskId\":" + task + "}";
+        root.update(
+                c -> {
+                    var insert =
+                            c.prepareStatement(
+                                    "INSERT INTO "
+                                            + prefix
+                                            + "sys_outbox(event_type,payload,status) VALUES(?,?,'DISPATCHED')",
+                                    java.sql.Statement.RETURN_GENERATED_KEYS);
+                    insert.setString(1, "ResearchTaskOpened");
+                    insert.setString(2, payload);
+                    return insert;
+                },
+                key);
+        long id = java.util.Objects.requireNonNull(key.getKey()).longValue();
+        String tenant = prefix.substring(2, prefix.length() - 1);
+        com.crdp.framework.tenant.TenantContext.callAsTenant(
+                tenant.equals("demoa") ? TENANT_A : TENANT_B,
+                tenant,
+                () -> {
+                    var event =
+                            new com.crdp.framework.outbox.OutboxEvent(
+                                    id, "ResearchTaskOpened", payload, java.time.Instant.now());
+                    notifyEvents.onEvent(event);
+                    notifyEvents.onEvent(event);
+                    return null;
+                });
+        return id;
+    }
+
+    private long noticeId(String prefix, long event, long recipient, String table) {
+        return root.queryForObject(
+                "SELECT id FROM " + prefix + table + " WHERE dedup_key=?",
+                Long.class,
+                event + ":" + recipient + ":INBOX");
+    }
+
+    private boolean pageHasId(Map<String, Object> page, long id) {
+        return pageItems(page).stream()
+                .map(row -> (Map<?, ?>) row)
+                .anyMatch(row -> Long.toString(id).equals(String.valueOf(row.get("id"))));
+    }
+
+    private void verifyResearchContacts(String a, String b, Object task, String token) {
+        String aPath = a + "/contacts";
+        String bPath = b + "/contacts";
+        var command =
+                Map.of("method", "PHONE", "result", "REACHED", "taskId", task, "note", "已联系（示例）");
+        assertEquals(40400, code(post(command, bPath, token)));
+        assertEquals(
+                40001, code(post(Map.of("method", "UNKNOWN", "result", "REACHED"), aPath, token)));
+        var created = post(command, aPath, token);
+        assertEquals(0, code(created));
+        String contact = "/" + data(created).get("id");
+        var edit = new java.util.LinkedHashMap<String, Object>(command);
+        edit.put("baseVersion", 0);
+        assertEquals(40400, code(request(HttpMethod.PUT, bPath + contact, token, edit)));
+        assertEquals(1, data(request(HttpMethod.PUT, aPath + contact, token, edit)).get("version"));
+        assertEquals(40900, code(request(HttpMethod.PUT, aPath + contact, token, edit)));
+        assertEquals(1, pageItems(request(HttpMethod.GET, aPath, token, null)).size());
+        assertEquals(0, pageItems(request(HttpMethod.GET, bPath, token, null)).size());
+        assertEquals(
+                0,
+                code(request(HttpMethod.DELETE, aPath + contact + "?baseVersion=1", token, null)));
+        assertEquals(0, pageItems(request(HttpMethod.GET, aPath, token, null)).size());
+    }
+
+    private void verifyResearchImports(
+            String a,
+            String b,
+            String node,
+            String day,
+            String prefix,
+            long patient,
+            String token) {
+        long aProject = enrollmentProject(a, prefix);
+        long bProject = enrollmentProject(b, prefix);
+        String aPath = "/api/hospital/research/projects/" + aProject + "/imports";
+        String bPath = "/api/hospital/research/projects/" + bProject + "/imports";
+        String aEnrollment = a.substring(a.lastIndexOf('/') + 1);
+        String bEnrollment = b.substring(b.lastIndexOf('/') + 1);
+        String template =
+                "/template?patientId=" + patient + "&nodeId=" + node + "&visitDate=" + day;
+        String ownTemplate = aPath + template + "&enrollmentId=" + aEnrollment;
+        assertEquals(
+                40400,
+                code(
+                        request(
+                                HttpMethod.GET,
+                                aPath + template + "&enrollmentId=" + bEnrollment,
+                                token,
+                                null)));
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+        var response =
+                rest.exchange(ownTemplate, HttpMethod.GET, new HttpEntity<>(headers), byte[].class);
+        assertEquals(200, response.getStatusCode().value());
+        byte[] templateFile = java.util.Objects.requireNonNull(response.getBody());
+        try (var workbook =
+                new com.crdp.framework.excel.StreamingXlsxGateway()
+                        .open(new java.io.ByteArrayInputStream(templateFile))) {
+            assertEquals(
+                    List.of("patientId", "enrollmentId", "nodeId", "visitDate", "f901"),
+                    workbook.sheet(workbook.sheetNames().getFirst()).header());
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
+        root.update(
+                "UPDATE " + prefix + "cfg_feature SET enabled=0 WHERE feature_code='wide_import'");
+        try {
+            assertEquals(40301, code(request(HttpMethod.GET, ownTemplate, token, null)));
+        } finally {
+            root.update(
+                    "UPDATE "
+                            + prefix
+                            + "cfg_feature SET enabled=1 WHERE feature_code='wide_import'");
+        }
+        int aOriginal = pageItems(request(HttpMethod.GET, a + "/records", token, null)).size();
+        int bOriginal = pageItems(request(HttpMethod.GET, b + "/records", token, null)).size();
+        var invalid = uploadResearchXlsx(aPath, token, patient, bEnrollment, node, day, "f902");
+        assertEquals(0, code(invalid));
+        assertEquals("INVALID", data(invalid).get("status"));
+        assertEquals(
+                List.of(Map.of("rowNo", 2, "code", "TARGET_UNAVAILABLE")),
+                data(invalid).get("issues"));
+        String aJob = aPath + "/" + data(invalid).get("id");
+        var invalidVersion = Map.of("baseVersion", data(invalid).get("version"));
+        assertEquals(
+                40400,
+                code(request(HttpMethod.GET, bPath + "/" + data(invalid).get("id"), token, null)));
+        assertEquals(40901, code(post(invalidVersion, aJob + "/confirm", token)));
+        var badField =
+                uploadResearchXlsx(
+                        aJob + "/retry?baseVersion=" + data(invalid).get("version"),
+                        token,
+                        patient,
+                        aEnrollment,
+                        node,
+                        day,
+                        "f902");
+        assertEquals(
+                List.of(Map.of("rowNo", 2, "code", "FIELD_NOT_IN_TEMPLATE")),
+                data(badField).get("issues"));
+        var aReady =
+                uploadResearchXlsx(
+                        aJob + "/retry?baseVersion=" + data(badField).get("version"),
+                        token,
+                        patient,
+                        aEnrollment,
+                        node,
+                        day,
+                        "f901");
+        var bReady = uploadResearchXlsx(bPath, token, patient, bEnrollment, node, day, "f902");
+        assertEquals("READY", data(aReady).get("status"));
+        assertEquals("READY", data(bReady).get("status"));
+        var aVersion = Map.of("baseVersion", data(aReady).get("version"));
+        var committed = post(aVersion, aJob + "/confirm", token);
+        assertEquals(0, code(committed));
+        assertEquals("COMMITTED", data(committed).get("status"));
+        assertEquals(data(committed), data(post(aVersion, aJob + "/confirm", token)));
+        String bJob = bPath + "/" + data(bReady).get("id");
+        var bCommitted =
+                post(Map.of("baseVersion", data(bReady).get("version")), bJob + "/confirm", token);
+        assertEquals("COMMITTED", data(bCommitted).get("status"));
+        assertEquals(
+                aOriginal + 1,
+                pageItems(request(HttpMethod.GET, a + "/records", token, null)).size());
+        assertEquals(
+                bOriginal + 1,
+                pageItems(request(HttpMethod.GET, b + "/records", token, null)).size());
+        assertEquals(
+                "ROLLED_BACK",
+                data(post(
+                                Map.of("baseVersion", data(committed).get("version")),
+                                aJob + "/rollback",
+                                token))
+                        .get("status"));
+        assertEquals(
+                aOriginal, pageItems(request(HttpMethod.GET, a + "/records", token, null)).size());
+        assertEquals(
+                bOriginal + 1,
+                pageItems(request(HttpMethod.GET, b + "/records", token, null)).size());
+        String bRecord =
+                firstPageItem(request(HttpMethod.GET, b + "/records", token, null))
+                        .get("id")
+                        .toString();
+        assertEquals(
+                Map.of("f902", "导入内容（示例）"),
+                data(request(HttpMethod.GET, b + "/records/" + bRecord, token, null)).get("data"));
+        uploadResearchPng(b + "/records/" + bRecord + "/files", token);
+        assertEquals(
+                40901,
+                code(
+                        post(
+                                Map.of("baseVersion", data(bCommitted).get("version")),
+                                bJob + "/rollback",
+                                token)));
+        assertEquals(
+                bOriginal + 1,
+                pageItems(request(HttpMethod.GET, b + "/records", token, null)).size());
+    }
+
+    private List<?> pageItems(Map<String, Object> response) {
+        assertEquals(0, code(response));
+        return (List<?>) data(response).get("items");
+    }
+
+    private long enrollmentProject(String path, String prefix) {
+        return root.queryForObject(
+                "SELECT project_id FROM " + prefix + "rs_enrollment WHERE id=?",
+                Long.class,
+                Long.parseLong(path.substring(path.lastIndexOf('/') + 1)));
+    }
+
+    private Map<String, Object> uploadResearchXlsx(
+            String path,
+            String bearer,
+            long patient,
+            String enrollment,
+            String node,
+            String day,
+            String field) {
+        byte[] body =
+                com.crdp.framework.excel.SimpleXlsx.write(
+                        List.of("patientId", "enrollmentId", "nodeId", "visitDate", field),
+                        List.of(
+                                List.of(
+                                        String.valueOf(patient),
+                                        enrollment,
+                                        node,
+                                        day,
+                                        "导入内容（示例）")));
+        var parts = new org.springframework.util.LinkedMultiValueMap<String, Object>();
+        parts.add(
+                "file",
+                new org.springframework.core.io.ByteArrayResource(body) {
+                    @Override
+                    public String getFilename() {
+                        return "研究随访（示例）.xlsx";
+                    }
+                });
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+        headers.setBearerAuth(bearer);
+        return rest.postForEntity(path, new HttpEntity<>(parts, headers), Map.class).getBody();
+    }
+
+    private void verifyResearchComparison(
+            String first, String next, String formCode, String prefix, String token) {
+        root.update(
+                "INSERT INTO "
+                        + prefix
+                        + "fu_compare_rule"
+                        + "(form_code,rule_code,name,category_key,target_field,rule_type,params,message) "
+                        + "VALUES(?,'rs_it_previous','前次值（示例）','fu','f902','NEW_EVENT',JSON_OBJECT(),'新事件（示例）')",
+                formCode);
+        try {
+            assertEquals(
+                    null,
+                    data(request(HttpMethod.GET, first + "/comparison", token, null))
+                            .get("previous"));
+            var comparison = data(request(HttpMethod.GET, next + "/comparison", token, null));
+            assertEquals(1, ((List<?>) comparison.get("rules")).size());
+            assertEquals(
+                    Map.of("f902", "本项目补录（示例）"),
+                    ((Map<?, ?>) comparison.get("previous")).get("values"));
+        } finally {
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + "fu_compare_rule WHERE form_code=? AND rule_code='rs_it_previous'",
+                    formCode);
+        }
+    }
+
+    private void verifyResearchReports(
+            String a,
+            String b,
+            String bearer,
+            String prefix,
+            long patient,
+            String day,
+            String form) {
+        String enrollmentA = a.split("/")[7];
+        String recordA = a.substring(a.lastIndexOf('/') + 1);
+        String recordB = b.substring(b.lastIndexOf('/') + 1);
+        String mappingCode = "RS10-" + java.util.UUID.randomUUID();
+        String name =
+                root.queryForObject(
+                        "SELECT MIN(id) FROM "
+                                + prefix
+                                + "rpt_name WHERE type_code='ECG' AND status='ENABLED'",
+                        String.class);
+        root.update(
+                "INSERT INTO "
+                        + prefix
+                        + "rpt_mapping(code,name,type_code,target_type,target_form_code,extra_writes) VALUES(?,'研究映射（示例）','ECG','FOLLOWUP_RECORD',?,JSON_ARRAY(JSON_OBJECT('fieldKey','f902','value','报告写入（示例）')))",
+                mappingCode,
+                form);
+        String mappingId =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "rpt_mapping WHERE code=?",
+                        String.class,
+                        mappingCode);
+        String tenant = prefix.substring(2, prefix.length() - 1);
+        long tenantId = tenant.equals("demoa") ? TENANT_A : TENANT_B;
+        long downloadMenu =
+                platform.queryForObject(
+                        "SELECT id FROM plt_menu WHERE perm_code='followup:scan:download'",
+                        Long.class);
+        long adminRole =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "sys_role WHERE code='TENANT_ADMIN'",
+                        Long.class);
+        var existingScope =
+                platform.queryForList(
+                        "SELECT assignable FROM plt_tenant_scope WHERE tenant_id=? AND menu_id=?",
+                        Integer.class,
+                        tenantId,
+                        downloadMenu);
+        int roleInserted =
+                root.update(
+                        "INSERT IGNORE INTO "
+                                + prefix
+                                + "sys_role_menu(role_id,menu_id) VALUES(?,?)",
+                        adminRole,
+                        downloadMenu);
+        platform.update(
+                "INSERT INTO plt_tenant_scope(tenant_id,menu_id,assignable,reason) VALUES(?,?,1,'研究附件测试（示例）') ON DUPLICATE KEY UPDATE assignable=1",
+                tenantId,
+                downloadMenu);
+        bearer = loginHospital(tenant);
+        try {
+            Map<String, Object> report =
+                    Map.of("typeCode", "ECG", "nameId", name, "reportDate", day);
+            String file = uploadResearchPng(a + "/files", bearer);
+            Map<String, Object> archive = new java.util.HashMap<>(report);
+            archive.put("fileIds", List.of(file));
+            assertEquals(40400, code(post(archive, b + "/reports", bearer)));
+            var archived = post(archive, a + "/reports", bearer);
+            assertEquals(0, code(archived));
+            assertEquals(
+                    1, data(request(HttpMethod.GET, a + "/reports", bearer, null)).get("total"));
+            assertEquals(
+                    0, data(request(HttpMethod.GET, b + "/reports", bearer, null)).get("total"));
+            assertEquals(
+                    0,
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM "
+                                    + prefix
+                                    + "rpt_legacy_report WHERE patient_id=?",
+                            Integer.class,
+                            patient));
+            String reportA = data(archived).get("id").toString();
+            assertEquals(
+                    40400,
+                    code(
+                            request(
+                                    HttpMethod.GET,
+                                    b + "/reports/" + reportA + "/mapping/preview",
+                                    bearer,
+                                    null)));
+
+            var issued = post(Map.of(), b + "/upload-tokens", bearer);
+            assertEquals(0, code(issued));
+            String qr = data(issued).get("token").toString();
+            String phone = "/api/h5/upload/" + qr;
+            var info = request(HttpMethod.GET, phone, null, null);
+            assertEquals(0, code(info));
+            assertEquals(true, data(info).get("fixedLocation"));
+            assertEquals(1, ((List<?>) data(info).get("locationOptions")).size());
+            uploadResearchPng(phone + "/files", null);
+            Map<String, Object> mobileRequest = new java.util.HashMap<>(report);
+            mobileRequest.put(
+                    "locations",
+                    List.of(Map.of("linkType", "followup_record", "linkRecordId", recordA)));
+            assertEquals(40400, code(post(mobileRequest, phone + "/submit", null)));
+            mobileRequest.put(
+                    "locations",
+                    List.of(
+                            Map.of(
+                                    "linkType",
+                                    "followup_record",
+                                    "linkRecordId",
+                                    recordB,
+                                    "anchorTemplateVersion",
+                                    2)));
+            var mobileReport = post(mobileRequest, phone + "/submit", null);
+            assertEquals(0, code(mobileReport));
+            assertEquals(40101, code(post(mobileRequest, phone + "/submit", null)));
+            assertEquals(
+                    "SUBMITTED",
+                    data(request(
+                                    HttpMethod.GET,
+                                    "/api/hospital/research/upload-tokens/" + qr,
+                                    bearer,
+                                    null))
+                            .get("status"));
+
+            String map = b + "/reports/" + data(mobileReport).get("id") + "/mapping";
+            var preview = request(HttpMethod.GET, map + "/preview", bearer, null);
+            assertEquals(0, code(preview));
+            assertEquals(1, ((List<?>) data(preview).get("mappings")).size());
+            Map<String, Object> command =
+                    new java.util.HashMap<>(
+                            Map.of(
+                                    "mappingId",
+                                    mappingId,
+                                    "linkRecordId",
+                                    recordA,
+                                    "targetVersion",
+                                    0,
+                                    "fieldKeys",
+                                    List.of("f902")));
+            assertEquals(40400, code(post(command, map + "/confirm", bearer)));
+            command.put("linkRecordId", recordB);
+            assertEquals(0, code(post(command, map + "/confirm", bearer)));
+            assertEquals(
+                    Map.of("f902", "报告写入（示例）"),
+                    data(request(HttpMethod.GET, b, bearer, null)).get("data"));
+
+            var previewGrant =
+                    request(
+                            HttpMethod.GET,
+                            "/api/hospital/files/" + file + "/preview-url",
+                            bearer,
+                            null);
+            assertEquals(0, code(previewGrant));
+            assertEquals("png", data(previewGrant).get("format"));
+            String previewUrl = data(previewGrant).get("url").toString();
+            var download = post(Map.of(), "/api/hospital/files/" + file + "/download-url", bearer);
+            assertEquals(0, code(download));
+            assertEquals(true, data(download).get("sessionRequired"));
+            String downloadUrl = data(download).get("url").toString();
+            HttpHeaders headers = new HttpHeaders();
+            headers.setBearerAuth(bearer);
+            assertEquals(
+                    200,
+                    rest.exchange(
+                                    URI.create(downloadUrl),
+                                    HttpMethod.GET,
+                                    new HttpEntity<>(headers),
+                                    byte[].class)
+                            .getStatusCode()
+                            .value());
+            var pending = post(Map.of(), a + "/upload-tokens", bearer);
+            assertEquals(0, code(pending));
+            String pendingPhone = "/api/h5/upload/" + data(pending).get("token");
+            long project =
+                    root.queryForObject(
+                            "SELECT project_id FROM " + prefix + "rs_enrollment WHERE id=?",
+                            Long.class,
+                            enrollmentA);
+            long nurse =
+                    root.queryForObject(
+                            "SELECT id FROM " + prefix + "sys_user WHERE username='nurse.demo'",
+                            Long.class);
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + "rs_project_member WHERE project_id=? AND user_id=? AND member_role='MEMBER'",
+                    project,
+                    nurse);
+            try {
+                assertEquals(40400, code(request(HttpMethod.GET, a + "/reports", bearer, null)));
+                assertEquals(40400, code(request(HttpMethod.GET, previewUrl, bearer, null)));
+                assertEquals(40400, code(request(HttpMethod.GET, downloadUrl, bearer, null)));
+                assertEquals(40101, code(request(HttpMethod.GET, pendingPhone, null, null)));
+                assertEquals(40101, code(post(report, pendingPhone + "/submit", null)));
+            } finally {
+                root.update(
+                        "INSERT INTO "
+                                + prefix
+                                + "rs_project_member(project_id,user_id,member_role) VALUES(?,?,'MEMBER')",
+                        project,
+                        nurse);
+            }
+        } finally {
+            root.update("DELETE FROM " + prefix + "rpt_mapping WHERE code=?", mappingCode);
+            if (roleInserted == 1)
+                root.update(
+                        "DELETE FROM " + prefix + "sys_role_menu WHERE role_id=? AND menu_id=?",
+                        adminRole,
+                        downloadMenu);
+            if (existingScope.isEmpty())
+                platform.update(
+                        "DELETE FROM plt_tenant_scope WHERE tenant_id=? AND menu_id=?",
+                        tenantId,
+                        downloadMenu);
+            else
+                platform.update(
+                        "UPDATE plt_tenant_scope SET assignable=? WHERE tenant_id=? AND menu_id=?",
+                        existingScope.getFirst(),
+                        tenantId,
+                        downloadMenu);
+        }
+    }
+
+    private String uploadResearchPng(String path, String bearer) {
+        byte[] body;
+        try (var bytes = new java.io.ByteArrayOutputStream()) {
+            javax.imageio.ImageIO.write(
+                    new java.awt.image.BufferedImage(
+                            16, 16, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                    "png",
+                    bytes);
+            body = bytes.toByteArray();
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
+        var parts = new org.springframework.util.LinkedMultiValueMap<String, Object>();
+        parts.add(
+                "file",
+                new org.springframework.core.io.ByteArrayResource(body) {
+                    @Override
+                    public String getFilename() {
+                        return "研究报告（示例）.png";
+                    }
+                });
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+        if (bearer != null) headers.setBearerAuth(bearer);
+        var response =
+                rest.postForEntity(path, new HttpEntity<>(parts, headers), Map.class).getBody();
+        assertEquals(0, code(response));
+        return data(response).get("fileId").toString();
+    }
+
+    private void verifyResearchBaseline(String a, String b, String member, String noPermission) {
+        String section = "/sections/case";
+        assertEquals(40300, code(request(HttpMethod.GET, a, noPermission, null)));
+        assertEquals(0, code(request(HttpMethod.GET, a, member, null)));
+        assertEquals(
+                40001,
+                code(
+                        request(
+                                HttpMethod.PUT,
+                                a + section + "/draft",
+                                member,
+                                Map.of("baseVersion", 0, "changes", Map.of("f006", "其他分类（示例）")))));
+        Map<String, Object> first = Map.of("baseVersion", 0, "changes", Map.of("f034", "甲项目（示例）"));
+        Map<String, Object> second = Map.of("baseVersion", 0, "changes", Map.of("f034", "乙项目（示例）"));
+        assertEquals(
+                1,
+                data(request(HttpMethod.PUT, a + section + "/draft", member, first))
+                        .get("version"));
+        assertEquals(
+                1,
+                data(request(HttpMethod.PUT, b + section + "/draft", member, second))
+                        .get("version"));
+        var conflict = request(HttpMethod.PUT, a + section + "/draft", member, second);
+        assertEquals(40900, code(conflict));
+        assertEquals(1, data(conflict).get("currentVersion"));
+        assertEquals("甲项目（示例）", baselineValue(request(HttpMethod.GET, a, member, null)));
+        assertEquals("乙项目（示例）", baselineValue(request(HttpMethod.GET, b, member, null)));
+        var saved =
+                request(
+                        HttpMethod.PUT,
+                        a + section,
+                        member,
+                        Map.of("baseVersion", 1, "data", Map.of("f034", "甲正式保存（示例）")));
+        assertEquals(0, code(saved));
+        assertEquals(false, ((Map<?, ?>) data(saved).get("section")).get("hasDraft"));
+        assertEquals("甲正式保存（示例）", baselineValue(request(HttpMethod.GET, a, member, null)));
+
+        assertEquals(0, code(request(HttpMethod.PUT, a + "/lock", member, Map.of("locked", true))));
+        assertEquals(
+                40901,
+                code(
+                        request(
+                                HttpMethod.PUT,
+                                a + section + "/draft",
+                                member,
+                                Map.of("baseVersion", 1, "changes", Map.of("f034", "锁定后（示例）")))));
+        assertEquals(
+                2,
+                data(request(
+                                HttpMethod.PUT,
+                                b + section + "/draft",
+                                member,
+                                Map.of("baseVersion", 1, "changes", Map.of("f034", "继续编辑（示例）"))))
+                        .get("version"));
+        assertEquals(
+                40001, code(request(HttpMethod.PUT, a + "/lock", member, Map.of("locked", false))));
+        assertEquals(
+                0,
+                code(
+                        request(
+                                HttpMethod.PUT,
+                                a + "/lock",
+                                member,
+                                Map.of("locked", false, "reason", "继续补录（示例）"))));
+    }
+
+    private static Object baselineValue(Map<?, ?> response) {
+        Map<?, ?> baseline = (Map<?, ?>) data(response).get("baseline");
+        List<?> sections = (List<?>) baseline.get("sections");
+        var section =
+                sections.stream()
+                        .map(item -> (Map<?, ?>) item)
+                        .filter(item -> "case".equals(item.get("code")))
+                        .findFirst()
+                        .orElseThrow();
+        return ((Map<?, ?>) section.get("data")).get("f034");
     }
 
     private Map<String, Object> getModules(String token, long tenantId) {

@@ -172,7 +172,11 @@ public class FilePreviewService {
         boolean audio = contactScope.requireAudioPlayable(id);
         boolean report = reportScope.requireReportFileReadable(id) != null;
         requireUploaderIfUnlinked(audio, report, row, actor);
-        String permission = audio || report ? "followup:patient:view" : "followup:scan:upload";
+        boolean research = reportScope.isResearchFile(id);
+        String permission =
+                research
+                        ? (report ? "research:report:view" : "research:report:upload")
+                        : (audio || report ? "followup:patient:view" : "followup:scan:upload");
         if (!actor.permissionCodes().contains(permission))
             throw new ApiException(403, 40300, "无权预览该文件");
         relativeKeyOf(row.getObjectKey(), actor.tenantCode());

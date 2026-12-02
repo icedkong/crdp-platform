@@ -13,7 +13,7 @@ import org.apache.ibatis.annotations.Update;
 
 /**
  * 每日任务调度（E14-T04 / A-FU-001、C-FU-004）的租户库读写。全部 {@code @IgnoreScope}：调度作业没有用户上下文，
- * 按「在组入组」逐患者创建任务（AGENTS §5.2 的调度入口白名单口径）；任务行的数据范围过滤由查询侧（E15-T01 列表 / 看板，按 fu_task 登记的
+ * 按「在组入组」逐患者创建任务（AGENTS §5.2 的调度入口白名单口径）；任务行的数据范围过滤由查询侧（E15-T01 列表 / 看板，按 fu_legacy_task 登记的
  * ControlledTables 以 {@code @DataScope} 出行）承担。
  */
 @Mapper
@@ -53,7 +53,7 @@ public interface FollowupTaskMapper {
                    e.start_date AS startDate, e.mode, DATE(e.created_at) AS enrolledOn,
                    DATE(e.pause_from) AS pauseFrom, DATE(e.pause_to) AS pauseTo,
                    e.doctor_next_date AS doctorNextDate
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN fu_plan p ON p.id = e.plan_id
             JOIN pt_patient pt ON pt.id = e.patient_id
             WHERE e.status = 'ACTIVE'
@@ -96,7 +96,7 @@ public interface FollowupTaskMapper {
     /** 回填起算日期快照（只补空值，不覆盖已有快照；A-FU-011 变更重算随 E14-T07）。 */
     @IgnoreScope(reason = "调度回填起算日期快照（V46 预留）：单入组单列写入，无患者数据输出")
     @Update(
-            "UPDATE fu_enrollment SET start_date = #{startDate} WHERE id = #{id} AND start_date IS NULL")
+            "UPDATE fu_legacy_enrollment SET start_date = #{startDate} WHERE id = #{id} AND start_date IS NULL")
     int backfillStartDate(@Param("id") long id, @Param("startDate") LocalDate startDate);
 
     /**
@@ -104,7 +104,7 @@ public interface FollowupTaskMapper {
      * 删除后可回退或清空； 只取单列日期，无患者数据输出。
      */
     @IgnoreScope(reason = "滚动循环排期（E21-T07）读取入组快照列：只取日期值，不输出患者数据；" + "与 next_plan_date 缓存同口径")
-    @Select("SELECT last_visit_date FROM fu_enrollment WHERE id = #{id}")
+    @Select("SELECT last_visit_date FROM fu_legacy_enrollment WHERE id = #{id}")
     LocalDate findLastVisitDate(@Param("id") long id);
 
     /** 入组已排任务行的节点 / 次数 / 计划日期（E21-T07 滚动循环推进状态：按节点、次数升序）。只取排期依据列，无患者数据输出。 */
@@ -118,7 +118,7 @@ public interface FollowupTaskMapper {
     @Select(
             """
             SELECT node_id AS nodeId, occurrence, plan_date AS planDate
-            FROM fu_task
+            FROM fu_legacy_task
             WHERE enrollment_id = #{enrollmentId}
             ORDER BY node_id, occurrence
             """)
@@ -145,7 +145,7 @@ public interface FollowupTaskMapper {
     @IgnoreScope(reason = "调度幂等判定（uk 入组 + 节点 + 第 N 次的存在性）：只取任务 id 存在性，" + "不输出患者或任务明细")
     @Select(
             """
-            SELECT id FROM fu_task
+            SELECT id FROM fu_legacy_task
             WHERE enrollment_id = #{enrollmentId} AND node_id = #{nodeId} AND occurrence = #{occurrence}
               AND followup_seq = 0
             """)
@@ -168,12 +168,13 @@ public interface FollowupTaskMapper {
             INSERT INTO fu_task
               (enrollment_id, patient_id, plan_id, node_id, occurrence, task_type, form_code,
                owner_type, assignee_id, plan_date, remind_start, window_start, window_end,
-               open_date, create_type, status, followup_seq, created_logical_date, created_by)
+               open_date, create_type, status, followup_seq, created_logical_date, created_by,
+               research_project_id,research_enrollment_id,form_version)
             VALUES
               (#{enrollmentId}, #{patientId}, #{planId}, #{nodeId}, #{occurrence}, #{taskType},
                #{formCode}, #{ownerType}, #{assigneeId}, #{planDate}, #{remindStart}, #{windowStart},
                #{windowEnd}, #{openDate}, #{createType}, #{status}, #{followupSeq}, #{createdLogicalDate},
-               #{createdBy})
+               #{createdBy},#{researchProjectId},#{researchEnrollmentId},#{formVersion})
             """)
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insertTask(FollowupTaskInsertRow row);
@@ -182,7 +183,7 @@ public interface FollowupTaskMapper {
     @IgnoreScope(reason = "调度维护入组的下次计划日期 / 开启日缓存（V46 预留列）：无患者数据输出")
     @Update(
             """
-            UPDATE fu_enrollment
+            UPDATE fu_legacy_enrollment
             SET next_plan_date = #{nextPlanDate}, next_open_date = #{nextOpenDate}
             WHERE id = #{id}
             """)
@@ -212,7 +213,7 @@ public interface FollowupTaskMapper {
             """
             SELECT e.id, e.patient_id AS patientId, e.plan_id AS planId,
                    e.start_date AS startDate, e.mode, DATE(e.created_at) AS enrolledOn
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient pt ON pt.id = e.patient_id
             WHERE e.patient_id = #{patientId} AND e.status IN ('ACTIVE', 'PAUSED') AND pt.deleted = 0
             ORDER BY e.id
@@ -230,11 +231,11 @@ public interface FollowupTaskMapper {
     @Select(
             """
             SELECT id, node_id AS nodeId, occurrence, create_type AS createType
-            FROM fu_task
+            FROM fu_legacy_task
             WHERE enrollment_id = #{enrollmentId} AND status = 'PENDING'
               AND create_type IN ('NORMAL', 'BACKFILL')
-              AND NOT EXISTS (SELECT 1 FROM fu_contact_log c WHERE c.task_id=fu_task.id)
-              AND NOT EXISTS (SELECT 1 FROM fu_record r WHERE r.task_id=fu_task.id AND r.deleted=0)
+              AND NOT EXISTS (SELECT 1 FROM fu_contact_log c WHERE c.task_id=fu_legacy_task.id)
+              AND NOT EXISTS (SELECT 1 FROM fu_legacy_record r WHERE r.task_id=fu_legacy_task.id AND r.deleted=0)
             ORDER BY node_id, occurrence
             """)
     List<UnstartedTaskRow> findUnstartedTasks(@Param("enrollmentId") long enrollmentId);
@@ -249,13 +250,13 @@ public interface FollowupTaskMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET plan_date = #{planDate}, remind_start = #{remindStart},
                 window_start = #{windowStart}, window_end = #{windowEnd},
                 open_date = #{openDate}, lock_version = lock_version + 1
             WHERE id = #{id} AND status = 'PENDING'
-              AND NOT EXISTS (SELECT 1 FROM fu_contact_log c WHERE c.task_id=fu_task.id)
-              AND NOT EXISTS (SELECT 1 FROM fu_record r WHERE r.task_id=fu_task.id AND r.deleted=0)
+              AND NOT EXISTS (SELECT 1 FROM fu_contact_log c WHERE c.task_id=fu_legacy_task.id)
+              AND NOT EXISTS (SELECT 1 FROM fu_legacy_record r WHERE r.task_id=fu_legacy_task.id AND r.deleted=0)
             """)
     int rescheduleTask(
             @Param("id") long id,
@@ -275,9 +276,9 @@ public interface FollowupTaskMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Delete(
             """
-            DELETE FROM fu_task WHERE id = #{id} AND status = 'PENDING'
-              AND NOT EXISTS (SELECT 1 FROM fu_contact_log c WHERE c.task_id=fu_task.id)
-              AND NOT EXISTS (SELECT 1 FROM fu_record r WHERE r.task_id=fu_task.id AND r.deleted=0)
+            DELETE FROM fu_legacy_task WHERE id = #{id} AND status = 'PENDING'
+              AND NOT EXISTS (SELECT 1 FROM fu_contact_log c WHERE c.task_id=fu_legacy_task.id)
+              AND NOT EXISTS (SELECT 1 FROM fu_legacy_record r WHERE r.task_id=fu_legacy_task.id AND r.deleted=0)
             """)
     int withdrawTask(@Param("id") long id);
 
@@ -285,7 +286,7 @@ public interface FollowupTaskMapper {
     @IgnoreScope(
             reason =
                     "起算日期变更重算（E14-T07）：按入组 id 定向 UPDATE 起算快照，" + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
-    @Update("UPDATE fu_enrollment SET start_date = #{startDate} WHERE id = #{id}")
+    @Update("UPDATE fu_legacy_enrollment SET start_date = #{startDate} WHERE id = #{id}")
     int updateStartDate(@Param("id") long id, @Param("startDate") LocalDate startDate);
 
     // ---------------------------------------------------------------- 终止（E14-T06 /
@@ -341,14 +342,14 @@ public interface FollowupTaskMapper {
             SELECT id, enrollment_id AS enrollmentId, patient_id AS patientId, plan_id AS planId,
                    node_id AS nodeId, occurrence, create_type AS createType, status,
                    followup_seq AS followupSeq, window_start AS windowStart, window_end AS windowEnd
-            FROM fu_task
+            FROM fu_legacy_task
             WHERE id = #{id}
             """)
     TaskRow findTaskById(@Param("id") long id);
 
     /** 入组起算日期快照（完成「直接录入期」判定要算下一次数开启日，E15-T07 重算同源）。 */
     @IgnoreScope(reason = "状态流转（E15-T01）读取入组起算快照（单列）：调用方已做患者数据范围校验（40400）")
-    @Select("SELECT start_date FROM fu_enrollment WHERE id = #{id}")
+    @Select("SELECT start_date FROM fu_legacy_enrollment WHERE id = #{id}")
     LocalDate findEnrollmentStartDate(@Param("id") long id);
 
     /**
@@ -377,7 +378,7 @@ public interface FollowupTaskMapper {
             SELECT t.id, t.patient_id AS patientId, t.assignee_id AS assigneeId,
                    pt.ward_id AS wardId, pt.name_cipher AS patientNameCipher,
                    n.name AS nodeName, t.window_start AS windowStart, t.window_end AS windowEnd
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             WHERE t.status IN ('PENDING', 'IN_PROGRESS')
@@ -397,7 +398,7 @@ public interface FollowupTaskMapper {
                             + "无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET status = 'OVERDUE', lock_version = lock_version + 1
             WHERE id = #{id} AND status IN ('PENDING', 'IN_PROGRESS')
             """)
@@ -413,7 +414,7 @@ public interface FollowupTaskMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET status = 'IN_PROGRESS', lock_version = lock_version + 1
             WHERE id = #{id} AND status = 'PENDING'
             """)
@@ -430,7 +431,7 @@ public interface FollowupTaskMapper {
                             + "（状态守卫），调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET status = 'COMPLETED', complete_kind = #{completeKind},
                 completed_at = #{completedAt}, completed_by = #{completedBy},
                 lock_version = lock_version + 1
@@ -452,7 +453,7 @@ public interface FollowupTaskMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET status = #{targetStatus}, lock_version = lock_version + 1
             WHERE id = #{id} AND status = 'SKIPPED_SUSPENDED'
             """)
@@ -468,7 +469,7 @@ public interface FollowupTaskMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET status = 'TERMINATED', terminate_reason = #{reason},
                 terminated_at = #{terminatedAt}, terminated_by = #{terminatedBy},
                 lock_version = lock_version + 1
@@ -515,7 +516,7 @@ public interface FollowupTaskMapper {
                             + "调用方（沟通记录写入口）已做患者数据范围校验（40400）")
     @Select(
             """
-            SELECT COALESCE(MAX(followup_seq), 0) FROM fu_task
+            SELECT COALESCE(MAX(followup_seq), 0) FROM fu_legacy_task
             WHERE enrollment_id = #{enrollmentId} AND node_id = #{nodeId}
               AND occurrence = #{occurrence} AND followup_seq > 0
             """)
@@ -541,7 +542,7 @@ public interface FollowupTaskMapper {
             SELECT t.id, t.patient_id AS patientId, t.assignee_id AS assigneeId,
                    pt.ward_id AS wardId, pt.name_cipher AS patientNameCipher,
                    n.name AS nodeName, t.window_start AS windowStart, t.window_end AS windowEnd
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             WHERE t.status IN ('PENDING', 'IN_PROGRESS', 'OVERDUE')
@@ -595,7 +596,7 @@ public interface FollowupTaskMapper {
                             + " LOST_CANDIDATE 事件；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET status = 'LOST_CANDIDATE', lock_version = lock_version + 1
             WHERE id = #{id} AND status IN ('PENDING', 'IN_PROGRESS', 'OVERDUE')
             """)
@@ -610,7 +611,7 @@ public interface FollowupTaskMapper {
                     "确认失访（E15-T05 / A-FU-012）：按任务 id 定向 UPDATE（状态守卫 LOST_CANDIDATE），"
                             + "调用方已做任务对应患者的数据范围校验（40400）；无 SELECT 输出")
     @Update(
-            "UPDATE fu_task SET status = 'LOST', lock_version = lock_version + 1 WHERE id = #{id} AND status = 'LOST_CANDIDATE'")
+            "UPDATE fu_legacy_task SET status = 'LOST', lock_version = lock_version + 1 WHERE id = #{id} AND status = 'LOST_CANDIDATE'")
     int confirmLostTask(@Param("id") long id);
 
     /**
@@ -624,7 +625,7 @@ public interface FollowupTaskMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET status = 'COMPLETED', complete_kind = #{completeKind},
                 completed_at = #{completedAt}, completed_by = #{completedBy},
                 lock_version = lock_version + 1
@@ -648,7 +649,7 @@ public interface FollowupTaskMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET status = 'TERMINATED', terminate_reason = #{reason},
                 terminated_at = #{terminatedAt}, terminated_by = #{terminatedBy},
                 lock_version = lock_version + 1
@@ -677,7 +678,7 @@ public interface FollowupTaskMapper {
     @Select(
             """
             SELECT window_start AS windowStart, status
-            FROM fu_task
+            FROM fu_legacy_task
             WHERE enrollment_id = #{enrollmentId} AND followup_seq = 0
             ORDER BY window_start DESC, id DESC
             """)
@@ -693,7 +694,7 @@ public interface FollowupTaskMapper {
             SELECT t.id, t.patient_id AS patientId, t.assignee_id AS assigneeId,
                    pt.ward_id AS wardId, pt.name_cipher AS patientNameCipher,
                    n.name AS nodeName, t.window_start AS windowStart, t.window_end AS windowEnd
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             WHERE t.id = #{id}
@@ -712,7 +713,7 @@ public interface FollowupTaskMapper {
             """
             SELECT task_type AS taskType, form_code AS formCode,
                    owner_type AS ownerType, assignee_id AS assigneeId
-            FROM fu_task
+            FROM fu_legacy_task
             WHERE id = #{id}
             """)
     FollowupTemplateRow findFollowupTemplate(@Param("id") long id);
@@ -738,7 +739,7 @@ public interface FollowupTaskMapper {
             """
             SELECT id, patient_id AS patientId, task_type AS taskType, form_code AS formCode,
                    status, record_id AS recordId
-            FROM fu_task
+            FROM fu_legacy_task
             WHERE id = #{id}
             """)
     StartTaskRow findStartTaskById(@Param("id") long id);
@@ -753,7 +754,7 @@ public interface FollowupTaskMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task SET record_id = #{recordId}, lock_version = lock_version + 1
+            UPDATE fu_legacy_task SET record_id = #{recordId}, lock_version = lock_version + 1
             WHERE id = #{id} AND record_id IS NULL
             """)
     int linkRecord(@Param("id") long id, @Param("recordId") long recordId);
@@ -766,7 +767,7 @@ public interface FollowupTaskMapper {
             reason =
                     "记录联动（E15-T02）按 record_id 找任务行（id 与状态位，不输出患者数据）；"
                             + "入口（草稿保存 / 提交）的记录可见性由创建时的范围校验承担")
-    @Select("SELECT id, status FROM fu_task WHERE record_id = #{recordId}")
+    @Select("SELECT id, status FROM fu_legacy_task WHERE record_id = #{recordId}")
     RecordLinkedTaskRow findTaskByRecordId(@Param("recordId") long recordId);
 
     // ---------------------------------------------------------------- 临时添加任务（E15-T06 /
@@ -786,7 +787,7 @@ public interface FollowupTaskMapper {
     @Select(
             """
             SELECT e.id, e.patient_id AS patientId, e.plan_id AS planId
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient pt ON pt.id = e.patient_id AND pt.deleted = 0
             WHERE e.id = #{enrollmentId} AND e.patient_id = #{patientId} AND e.status = 'ACTIVE'
             """)
@@ -801,7 +802,7 @@ public interface FollowupTaskMapper {
     @Select(
             """
             SELECT e.id, e.patient_id AS patientId, e.plan_id AS planId
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient pt ON pt.id = e.patient_id AND pt.deleted = 0
             WHERE e.patient_id = #{patientId} AND e.status = 'ACTIVE'
             ORDER BY e.created_at ASC, e.id ASC
@@ -819,7 +820,7 @@ public interface FollowupTaskMapper {
                             + "调用方（FollowupTaskTempService）已做患者数据范围校验（40400）")
     @Select(
             """
-            SELECT COALESCE(MIN(occurrence), 0) FROM fu_task
+            SELECT COALESCE(MIN(occurrence), 0) FROM fu_legacy_task
             WHERE enrollment_id = #{enrollmentId} AND node_id = #{nodeId} AND occurrence < 0
             """)
     int findTempOccurrenceFloor(
@@ -844,7 +845,7 @@ public interface FollowupTaskMapper {
     @Select(
             """
             SELECT n.form_code
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient pt ON pt.id = e.patient_id AND pt.deleted = 0
             JOIN fu_plan_node n ON n.plan_id = e.plan_id
             WHERE e.patient_id = #{patientId} AND e.status = 'ACTIVE'

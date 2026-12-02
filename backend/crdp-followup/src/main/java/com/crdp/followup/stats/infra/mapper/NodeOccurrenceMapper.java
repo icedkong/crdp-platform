@@ -127,7 +127,7 @@ public interface NodeOccurrenceMapper {
             """
             SELECT e.id, e.patient_id AS patientId, e.plan_id AS planId,
                    e.start_date AS startDate, e.mode, DATE(e.created_at) AS enrolledOn
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             ORDER BY e.id
             """)
     List<EnrollmentRow> findAllEnrollments();
@@ -142,13 +142,13 @@ public interface NodeOccurrenceMapper {
                    t.node_id AS nodeId, t.occurrence, t.plan_date AS planDate,
                    t.window_start AS windowStart, t.window_end AS windowEnd,
                    t.create_type AS createType,
-                   CASE WHEN t.task_type='FORM' AND EXISTS(SELECT 1 FROM fu_record deleted_record WHERE deleted_record.task_id=t.id AND deleted_record.deleted=1)
-                     AND NOT EXISTS(SELECT 1 FROM fu_record live_record WHERE live_record.task_id=t.id AND live_record.deleted=0 AND live_record.status='SUBMITTED')
+                   CASE WHEN t.task_type='FORM' AND EXISTS(SELECT 1 FROM fu_legacy_record deleted_record WHERE deleted_record.task_id=t.id AND deleted_record.deleted=1)
+                     AND NOT EXISTS(SELECT 1 FROM fu_legacy_record live_record WHERE live_record.task_id=t.id AND live_record.deleted=0 AND live_record.status='SUBMITTED')
                      THEN 'RECORD_DELETED' ELSE t.status END AS status, t.complete_kind AS completeKind,
                    r.visit_date AS recordVisitDate, r.form_code AS recordFormCode,
                    r.template_version AS recordTemplateVersion, r.data AS recordData
-            FROM fu_task t
-            LEFT JOIN fu_record r ON r.id = t.record_id AND r.deleted=0
+            FROM fu_legacy_task t
+            LEFT JOIN fu_legacy_record r ON r.id = t.record_id AND r.deleted=0
             WHERE t.occurrence > 0 AND t.followup_seq = 0
             ORDER BY t.enrollment_id, t.node_id, t.occurrence
             """)
@@ -162,7 +162,7 @@ public interface NodeOccurrenceMapper {
             """
             SELECT r.id AS recordId, r.enrollment_id AS enrollmentId, r.node_id AS nodeId,
                    r.occurrence, r.source, r.status, r.visit_date AS visitDate
-            FROM fu_record r
+            FROM fu_legacy_record r
             WHERE r.enrollment_id IS NOT NULL AND r.node_id IS NOT NULL AND r.occurrence IS NOT NULL
               AND r.task_id IS NULL AND r.deleted=0
             ORDER BY r.enrollment_id, r.node_id, r.occurrence
@@ -173,7 +173,7 @@ public interface NodeOccurrenceMapper {
     @Select(
             """
             SELECT r.id AS recordId, r.patient_id AS patientId, r.visit_date AS visitDate
-            FROM fu_record r
+            FROM fu_legacy_record r
             WHERE r.source = 'BACKFILL' AND r.status = 'SUBMITTED' AND r.deleted=0
               AND r.enrollment_id IS NULL AND r.task_id IS NULL AND r.deleted=0
             ORDER BY r.patient_id, r.visit_date

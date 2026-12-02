@@ -149,6 +149,8 @@ describe('5 个关键页面（路由级矩阵，E24-T02～T06 + 全院报告单�
       'FollowupRecordForm',
       'FollowupReport',
       'FollowupTask',
+      'ResearchBaselineEdit',
+      'ResearchRecordForm',
     ]);
   });
 

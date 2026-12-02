@@ -73,10 +73,15 @@ export function asDraftConflictDetail(
     | null
     | undefined
     | {
-        data?: { code?: unknown; data?: unknown };
+        code?: unknown;
+        data?: unknown;
         response?: { data?: { code?: unknown; data?: unknown } };
       };
-  for (const body of [source?.response?.data, source?.data]) {
+  for (const body of [
+    source?.response?.data,
+    source?.data as undefined | { code?: unknown; data?: unknown },
+    source,
+  ]) {
     if (body?.code === 40_900) {
       return (body.data as DraftConflictDetail | undefined) ?? null;
     }
@@ -208,6 +213,7 @@ export interface AutoSaveApi {
   /** 字段 blur（FormRenderer fieldBlur）：有改动立即写一次本地草稿。 */
   noteBlur(): void;
   /** 取回本地草稿（恢复时应用到表单）；无草稿返回 null。 */
+  reportConflict(detail: DraftConflictDetail): Promise<void>;
   restoreLocalDraft(): Promise<LocalDraftSnapshot | null>;
   /** 「暂存」按钮 / Ctrl/⌘+S；true = 服务器已有最新改动（含无改动的成功空操作）。 */
   saveNow(): Promise<boolean>;
@@ -324,16 +330,14 @@ export function useAutoSave(options: AutoSaveOptions): AutoSaveApi {
       }
       return true;
     } catch (error) {
-      if (options.recordKey.value !== key) return false;
+      if (options.recordKey.value !== key || !options.enabled.value)
+        return false;
       const detail =
         error instanceof DraftConflictError
           ? error.detail
           : asDraftConflictDetail(error);
       if (detail) {
-        conflict.value = toConflict(detail);
-        status.value = 'conflict'; // 暂停自动保存（active() 恒 false，直到用户处理）
-        await writeLocalDraft(); // 冲突期间数据也不丢
-        options.onConflict?.(conflict.value);
+        await reportConflict(detail);
       } else {
         status.value = 'offline';
         await writeLocalDraft();
@@ -343,6 +347,14 @@ export function useAutoSave(options: AutoSaveOptions): AutoSaveApi {
     } finally {
       inFlight = false;
     }
+  }
+
+  async function reportConflict(detail: DraftConflictDetail) {
+    if (!options.enabled.value) return;
+    conflict.value = toConflict(detail);
+    status.value = 'conflict';
+    await writeLocalDraft();
+    if (conflict.value) options.onConflict?.(conflict.value);
   }
 
   // ------------------------------------------------------------ 本地 / 服务器定时器
@@ -443,6 +455,7 @@ export function useAutoSave(options: AutoSaveOptions): AutoSaveApi {
       if (!active() || !dirtyNow()) return;
       void writeLocalDraft();
     },
+    reportConflict,
     async restoreLocalDraft() {
       return storage.get(options.recordKey.value);
     },

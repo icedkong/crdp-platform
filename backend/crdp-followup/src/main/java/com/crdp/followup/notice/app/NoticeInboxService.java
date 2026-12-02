@@ -50,6 +50,7 @@ public class NoticeInboxService {
     /** 点击跳转落点（notify.md §1 target）。 */
     public enum TargetKind {
         TASK,
+        RESEARCH_TASK,
         RECORD,
         PATIENT
     }
@@ -144,9 +145,10 @@ public class NoticeInboxService {
             throw invalid("pageSize");
         }
         boolean onlyUnread = Boolean.TRUE.equals(unread);
-        long total = mapper.count(me, onlyUnread);
+        boolean research = ResearchNoticeService.openInSession();
+        long total = mapper.count(me, research, onlyUnread);
         List<MessageView> items =
-                mapper.page(me, onlyUnread, (no - 1) * size, size).stream()
+                mapper.page(me, research, onlyUnread, (no - 1) * size, size).stream()
                         .map(this::toView)
                         .toList();
         return new InboxPage(items, total, no, size);
@@ -155,13 +157,14 @@ public class NoticeInboxService {
     /** 未读数（顶栏铃铛角标）。 */
     public long unreadCount() {
         long me = CurrentSession.requireHospital().userId();
-        return mapper.count(me, true);
+        return mapper.count(me, ResearchNoticeService.openInSession(), true);
     }
 
     /** 标一条已读。别人的消息 / 不存在一律 40400（不暴露对象存在）并写 DENIED 操作审计； 已读的再标幂等成功。 */
     public void markRead(long id) {
         long me = CurrentSession.requireHospital().userId();
-        NoticeMessageRow row = mapper.find(id);
+        boolean research = ResearchNoticeService.openInSession();
+        NoticeMessageRow row = mapper.find(id, me, research);
         if (row == null || row.recipientId() != me) {
             audit.append(
                     AuditEntry.operation("notify", "NOTICE_INBOX_READ")
@@ -173,13 +176,13 @@ public class NoticeInboxService {
                             .build());
             throw new ApiException(404, 40400, "站内信不存在");
         }
-        mapper.markRead(id, me);
+        mapper.markRead(id, me, research);
     }
 
     /** 全部已读，返回置为已读的条数。 */
     public int markAllRead() {
         long me = CurrentSession.requireHospital().userId();
-        return mapper.markAllRead(me);
+        return mapper.markAllRead(me, ResearchNoticeService.openInSession());
     }
 
     private MessageView toView(NoticeMessageRow row) {

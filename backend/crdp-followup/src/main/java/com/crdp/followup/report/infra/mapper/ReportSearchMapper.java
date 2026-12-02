@@ -12,8 +12,8 @@ import org.apache.ibatis.annotations.Select;
  * 全院报告单列表与检索（E16-T05 / A-ATT-016、C-SCAN-014；docs/api/report.md §2 POST /reports/search）。
  *
  * <p>语句全部 {@code @DataScope(resource = "patient")} 出行（rpt_report / rpt_report_link /
- * rpt_report_file / fu_record 都在 {@code ControlledTables}，E07-T02 改写）：按病区隔离是验收口径——越范围患者的报告单在全院列表
- * 不出现（数据范围改写，非查询条件），范围为空追加 {@code AND (1 = 0)} 返回空页。
+ * rpt_report_file / fu_legacy_record 都在 {@code ControlledTables}，E07-T02
+ * 改写）：按病区隔离是验收口径——越范围患者的报告单在全院列表 不出现（数据范围改写，非查询条件），范围为空追加 {@code AND (1 = 0)} 返回空页。
  *
  * <p>患者侧条件（姓名 / 病案号）为盲索引精确匹配，随访编号 / 原系统编号为等值匹配； 文字关键词（名称 / 医院 / 所见 / 诊断）为 LIKE 匹配，{@code
  * field_values} 按 JSON 文本匹配（类型字段值如「医院」，C-SCAN-014）。
@@ -102,7 +102,7 @@ public interface ReportSearchMapper {
                    r.name_snapshot AS nameSnapshot, r.report_date AS reportDate,
                    r.digitize_status AS digitizeStatus,
                    u.display_name AS creatorName, r.created_at AS createdAt
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             LEFT JOIN ward w ON w.id = pt.ward_id
             LEFT JOIN sys_user u ON u.id = r.created_by
@@ -119,14 +119,14 @@ public interface ReportSearchMapper {
               <foreach collection="c.wardIds" item="item" open="(" separator="," close=")">#{item}</foreach>
             </if>
             <if test="c.locationScope == 'UNASSIGNED'">
-              AND NOT EXISTS (SELECT 1 FROM rpt_report_link l WHERE l.report_id = r.id)
+              AND NOT EXISTS (SELECT 1 FROM rpt_legacy_report_link l WHERE l.report_id = r.id)
             </if>
             <if test="c.locationScope == 'BASELINE'">
-              AND EXISTS (SELECT 1 FROM rpt_report_link l
+              AND EXISTS (SELECT 1 FROM rpt_legacy_report_link l
                           WHERE l.report_id = r.id AND l.link_type IN ('baseline', 'implant_record'))
             </if>
             <if test="c.locationScope == 'FOLLOWUP'">
-              AND EXISTS (SELECT 1 FROM rpt_report_link l
+              AND EXISTS (SELECT 1 FROM rpt_legacy_report_link l
                           WHERE l.report_id = r.id AND l.link_type = 'followup_record')
             </if>
             <if test="c.textKeyword != null">
@@ -152,7 +152,7 @@ public interface ReportSearchMapper {
             """
             <script>
             SELECT COUNT(*)
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.status = 'NORMAL'
             <if test="c.typeCode != null">AND r.type_code = #{c.typeCode}</if>
@@ -167,14 +167,14 @@ public interface ReportSearchMapper {
               <foreach collection="c.wardIds" item="item" open="(" separator="," close=")">#{item}</foreach>
             </if>
             <if test="c.locationScope == 'UNASSIGNED'">
-              AND NOT EXISTS (SELECT 1 FROM rpt_report_link l WHERE l.report_id = r.id)
+              AND NOT EXISTS (SELECT 1 FROM rpt_legacy_report_link l WHERE l.report_id = r.id)
             </if>
             <if test="c.locationScope == 'BASELINE'">
-              AND EXISTS (SELECT 1 FROM rpt_report_link l
+              AND EXISTS (SELECT 1 FROM rpt_legacy_report_link l
                           WHERE l.report_id = r.id AND l.link_type IN ('baseline', 'implant_record'))
             </if>
             <if test="c.locationScope == 'FOLLOWUP'">
-              AND EXISTS (SELECT 1 FROM rpt_report_link l
+              AND EXISTS (SELECT 1 FROM rpt_legacy_report_link l
                           WHERE l.report_id = r.id AND l.link_type = 'followup_record')
             </if>
             <if test="c.textKeyword != null">
@@ -203,10 +203,10 @@ public interface ReportSearchMapper {
                    fr.id AS recordId, n.name AS nodeName, fr.source AS recordSource,
                    fr.visit_date AS visitDate, t.plan_date AS planDate,
                    fr.form_code AS formCode, fr.template_version AS recordTemplateVersion
-            FROM rpt_report_link l
+            FROM rpt_legacy_report_link l
             JOIN pt_patient pt ON pt.id = l.patient_id AND pt.deleted = 0
-            LEFT JOIN fu_record fr ON fr.id = l.link_record_id
-            LEFT JOIN fu_task t ON t.id = fr.task_id
+            LEFT JOIN fu_legacy_record fr ON fr.id = l.link_record_id
+            LEFT JOIN fu_legacy_task t ON t.id = fr.task_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             WHERE l.report_id IN
             <foreach collection="reportIds" item="item" open="(" separator="," close=")">#{item}</foreach>
@@ -221,7 +221,7 @@ public interface ReportSearchMapper {
             """
             <script>
             SELECT f.report_id AS reportId, COUNT(*) AS fileCount
-            FROM rpt_report_file f
+            FROM rpt_legacy_report_file f
             JOIN pt_patient pt ON pt.id = f.patient_id AND pt.deleted = 0
             WHERE f.report_id IN
             <foreach collection="reportIds" item="item" open="(" separator="," close=")">#{item}</foreach>
@@ -237,7 +237,7 @@ public interface ReportSearchMapper {
             <script>
             SELECT f.report_id AS reportId, f.file_id AS fileId,
                    sf.format_code AS formatCode, sf.thumbnail_key AS thumbnailKey
-            FROM rpt_report_file f
+            FROM rpt_legacy_report_file f
             JOIN pt_patient pt ON pt.id = f.patient_id AND pt.deleted = 0
             JOIN sys_file sf ON sf.id = f.file_id AND sf.status &lt;&gt; 'DELETED'
             WHERE f.report_id IN
@@ -252,7 +252,7 @@ public interface ReportSearchMapper {
     @Select(
             """
             SELECT r.created_by AS id, u.display_name AS name
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             JOIN sys_user u ON u.id = r.created_by
             WHERE r.status = 'NORMAL' AND r.created_by IS NOT NULL
@@ -273,8 +273,8 @@ public interface ReportSearchMapper {
                    pt.name_cipher AS nameCipher, pt.mrn_cipher AS mrnCipher,
                    pt.visit_no AS visitNo, w.name AS wardName
             FROM sys_file sf
-            JOIN rpt_report_file rf ON rf.file_id = sf.id
-            JOIN rpt_report r ON r.id = rf.report_id AND r.status = 'NORMAL'
+            JOIN rpt_legacy_report_file rf ON rf.file_id = sf.id
+            JOIN rpt_legacy_report r ON r.id = rf.report_id AND r.status = 'NORMAL'
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             LEFT JOIN ward w ON w.id = pt.ward_id
             WHERE sf.sha256 = #{sha256} AND sf.status <> 'DELETED'

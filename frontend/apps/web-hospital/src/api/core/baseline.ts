@@ -18,9 +18,31 @@ import type {
   BaselineSectionSavePayload,
   BaselineSectionSaveResult,
   PatientBaseline,
+  ResearchBaselineView,
 } from '@crdp/api';
 
 import { apiPath, requestClient } from '#/api/request';
+
+function researchPath(patientId: string, enrollmentId: string) {
+  return `/research/patients/${encodeURIComponent(patientId)}/enrollments/${encodeURIComponent(enrollmentId)}/baseline`;
+}
+
+export function fetchResearchBaseline(patientId: string, enrollmentId: string) {
+  return requestClient.get<ResearchBaselineView>(
+    apiPath(researchPath(patientId, enrollmentId)),
+  );
+}
+
+export function setResearchBaselineLock(
+  patientId: string,
+  enrollmentId: string,
+  payload: BaselineLockPayload,
+) {
+  return requestClient.put<BaselineLockInfo>(
+    apiPath(`${researchPath(patientId, enrollmentId)}/lock`),
+    payload,
+  );
+}
 
 /** 基线全量视图（分节 + 分类进度 + 锁定状态）。 */
 export function fetchPatientBaseline(patientId: string) {
@@ -34,9 +56,14 @@ export function saveBaselineSectionDraft(
   patientId: string,
   categoryKey: string,
   payload: BaselineDraftPayload,
+  enrollmentId?: string,
 ) {
   return requestClient.put<BaselineDraftSavedView>(
-    apiPath(`/followup/baseline/${patientId}/sections/${categoryKey}/draft`),
+    apiPath(
+      enrollmentId
+        ? `${researchPath(patientId, enrollmentId)}/sections/${encodeURIComponent(categoryKey)}/draft`
+        : `/followup/baseline/${patientId}/sections/${categoryKey}/draft`,
+    ),
     payload,
   );
 }
@@ -46,9 +73,14 @@ export function saveBaselineSection(
   patientId: string,
   categoryKey: string,
   payload: BaselineSectionSavePayload,
+  enrollmentId?: string,
 ) {
   return requestClient.put<BaselineSectionSaveResult>(
-    apiPath(`/followup/baseline/${patientId}/sections/${categoryKey}`),
+    apiPath(
+      enrollmentId
+        ? `${researchPath(patientId, enrollmentId)}/sections/${encodeURIComponent(categoryKey)}`
+        : `/followup/baseline/${patientId}/sections/${categoryKey}`,
+    ),
     payload,
   );
 }

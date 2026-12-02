@@ -29,7 +29,7 @@ public interface ScanProgressMapper {
             """
             <script>
             SELECT r.digitize_status AS digitizeStatus, COUNT(*) AS total
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.status = 'NORMAL' AND r.digitize_status IS NOT NULL
             <if test="wardId != null">AND pt.ward_id = #{wardId}</if>
@@ -44,7 +44,7 @@ public interface ScanProgressMapper {
             @Param("year") Integer year);
 
     /**
-     * 补录随访记录条数（C-DASH-007「另显示」）：已提交的历史补录记录（fu_record.source = BACKFILL， A-FU-014 /
+     * 补录随访记录条数（C-DASH-007「另显示」）：已提交的历史补录记录（fu_legacy_record.source = BACKFILL， A-FU-014 /
      * C-FU-013）。只收病区筛选——上传人 / 文档年份是扫描件侧筛选，记录无对应语义（口径见服务注释）。
      */
     @DataScope(resource = "patient")
@@ -52,7 +52,7 @@ public interface ScanProgressMapper {
             """
             <script>
             SELECT COUNT(*)
-            FROM fu_record rec
+            FROM fu_legacy_record rec
             JOIN pt_patient pt ON pt.id = rec.patient_id AND pt.deleted = 0
             WHERE rec.source = 'BACKFILL' AND rec.status = 'SUBMITTED'
             <if test="wardId != null">AND pt.ward_id = #{wardId}</if>
@@ -66,7 +66,7 @@ public interface ScanProgressMapper {
             """
             <script>
             SELECT r.created_by AS id, u.display_name AS name
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             JOIN sys_user u ON u.id = r.created_by
             WHERE r.status = 'NORMAL' AND r.digitize_status IS NOT NULL
@@ -84,7 +84,7 @@ public interface ScanProgressMapper {
             """
             <script>
             SELECT DISTINCT YEAR(r.report_date) AS year
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.status = 'NORMAL' AND r.digitize_status IS NOT NULL
               AND r.report_date IS NOT NULL

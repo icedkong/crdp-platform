@@ -105,9 +105,9 @@ public interface CompletenessStatsMapper {
                    COALESCE(r.followup_year,
                             CASE WHEN sp.repeat_mode = 'CYCLE' AND sp.cycle_unit = 'YEAR'
                                  THEN t.occurrence END) AS followupYear
-            FROM fu_record r
+            FROM fu_legacy_record r
             JOIN pt_patient p ON p.id = r.patient_id AND p.deleted = 0
-            LEFT JOIN fu_task t ON t.id = r.task_id
+            LEFT JOIN fu_legacy_task t ON t.id = r.task_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             LEFT JOIN fu_plan_node sp ON sp.id = COALESCE(n.parent_id, n.id)
             WHERE r.status = 'SUBMITTED' AND r.deleted = 0

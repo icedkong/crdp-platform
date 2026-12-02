@@ -80,8 +80,8 @@ public interface PatientSummaryMapper {
                 r.template_version AS templateVersion, r.data, t.plan_date AS planDate,
                 COALESCE(((r.task_id IS NOT NULL AND t.occurrence > 0 AND sp.repeat_mode = 'CYCLE' AND sp.cycle_unit = 'YEAR')
                   OR (r.task_id IS NULL AND r.enrollment_id IS NOT NULL AND r.followup_year > 0)),0) AS annual
-            FROM fu_record r
-            LEFT JOIN fu_task t ON t.id = r.task_id
+            FROM fu_legacy_record r
+            LEFT JOIN fu_legacy_task t ON t.id = r.task_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             LEFT JOIN fu_plan_node sp ON sp.id = COALESCE(n.parent_id, n.id)
             WHERE r.patient_id = #{patientId} AND r.deleted = 0 AND r.status = 'SUBMITTED'
@@ -89,6 +89,7 @@ public interface PatientSummaryMapper {
     java.util.List<SummaryRecord> recordsForRecompute(@Param("patientId") long patientId);
 
     @com.crdp.framework.datascope.IgnoreScope(reason = "导入回滚仅定位已登记写数的记录归属，用于删除后刷新派生摘要；不向接口输出")
-    @org.apache.ibatis.annotations.Select("SELECT patient_id FROM fu_record WHERE id = #{recordId}")
+    @org.apache.ibatis.annotations.Select(
+            "SELECT patient_id FROM fu_legacy_record WHERE id = #{recordId}")
     Long recordPatientId(@Param("recordId") long recordId);
 }

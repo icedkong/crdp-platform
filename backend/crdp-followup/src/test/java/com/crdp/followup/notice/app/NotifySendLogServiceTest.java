@@ -41,6 +41,37 @@ class NotifySendLogServiceTest {
 
     private final NotifySendLogService service = new NotifySendLogService(sendLog, audit);
 
+    @org.junit.jupiter.api.BeforeEach
+    void login() {
+        var principal =
+                new com.crdp.framework.security.SessionPrincipal(
+                        "test",
+                        "HOSPITAL",
+                        1L,
+                        "demo",
+                        "医院（示例）",
+                        7L,
+                        "demo",
+                        "医生（示例）",
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of("followup"),
+                        0,
+                        com.crdp.framework.security.ScopeSnapshot.allowAll(),
+                        false,
+                        null);
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(
+                        new org.springframework.security.authentication
+                                .UsernamePasswordAuthenticationToken(principal, null, List.of()));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void logout() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+    }
+
     private static NotifySendLogItemRow row(long id, String status) {
         return new NotifySendLogItemRow(
                 id,
@@ -59,6 +90,8 @@ class NotifySendLogServiceTest {
     @Test
     void searchPassesFiltersAndAuditsBatchQuery() {
         when(sendLog.search(
+                        eq(7L),
+                        eq(false),
                         eq("TASK_OVERDUE"),
                         eq("SMS"),
                         eq("FAILED"),
@@ -69,6 +102,8 @@ class NotifySendLogServiceTest {
                         eq(20)))
                 .thenReturn(List.of(row(1L, "FAILED")));
         when(sendLog.count(
+                        eq(7L),
+                        eq(false),
                         eq("TASK_OVERDUE"),
                         eq("SMS"),
                         eq("FAILED"),
@@ -106,9 +141,12 @@ class NotifySendLogServiceTest {
     @Test
     void searchDefaultsToFirstPageAndNoFilters() {
         when(sendLog.search(
-                        isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), eq(0), eq(20)))
+                        eq(7L), eq(false), isNull(), isNull(), isNull(), isNull(), isNull(),
+                        isNull(), eq(0), eq(20)))
                 .thenReturn(List.of());
-        when(sendLog.count(isNull(), isNull(), isNull(), isNull(), isNull(), isNull()))
+        when(sendLog.count(
+                        eq(7L), eq(false), isNull(), isNull(), isNull(), isNull(), isNull(),
+                        isNull()))
                 .thenReturn(0L);
 
         NotifySendLogService.SendLogPage page =
@@ -170,7 +208,17 @@ class NotifySendLogServiceTest {
                                         LocalDate.of(2026, 11, 2),
                                         LocalDate.of(2026, 11, 1))));
         verify(sendLog, never())
-                .search(any(), any(), any(), any(), any(), any(), anyInt(), anyInt());
+                .search(
+                        anyLong(),
+                        org.mockito.ArgumentMatchers.anyBoolean(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        anyInt(),
+                        anyInt());
     }
 
     // ---------------------------------------------------------------- 重试
@@ -178,7 +226,7 @@ class NotifySendLogServiceTest {
     /** 失败重试：FAILED → QUEUED、detail 保留原失败原因、写 NOTICE_SEND_RETRY 审计、返回最新行。 */
     @Test
     void retryRequeuesFailedRowWithAudit() {
-        when(sendLog.find(9L))
+        when(sendLog.find(9L, 7L, false))
                 .thenReturn(
                         new NotifySendLogRow(
                                 9L,
@@ -203,14 +251,14 @@ class NotifySendLogServiceTest {
                                 "77:7:SMS",
                                 null,
                                 LocalDateTime.of(2026, 11, 1, 8, 30)));
-        when(sendLog.requeue(eq(9L), any())).thenReturn(1);
+        when(sendLog.requeue(eq(9L), any(), eq(7L), eq(false))).thenReturn(1);
 
         NotifySendLogService.RetryResult result = service.retry(9);
 
         assertTrue(result.requeued());
         assertEquals("QUEUED", result.item().sendStatus());
         ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
-        verify(sendLog).requeue(eq(9L), detail.capture());
+        verify(sendLog).requeue(eq(9L), detail.capture(), eq(7L), eq(false));
         assertTrue(detail.getValue().contains("通道未配置"), "保留原失败原因：" + detail.getValue());
         ArgumentCaptor<AuditEntry> entry = ArgumentCaptor.forClass(AuditEntry.class);
         verify(audit).append(entry.capture());
@@ -221,7 +269,7 @@ class NotifySendLogServiceTest {
     /** 不存在 40400（不暴露存在性口径同站内信）。 */
     @Test
     void retryRejectsMissingRow() {
-        when(sendLog.find(anyLong())).thenReturn(null);
+        when(sendLog.find(anyLong(), eq(7L), eq(false))).thenReturn(null);
         ApiException error = assertThrows(ApiException.class, () -> service.retry(404));
         assertEquals(40400, error.code());
     }
@@ -230,19 +278,19 @@ class NotifySendLogServiceTest {
     @Test
     void retryRejectsNonFailedRows() {
         for (String status : List.of("QUEUED", "SENT", "SKIPPED")) {
-            when(sendLog.find(1L)).thenReturn(failedRowWithStatus(status));
+            when(sendLog.find(1L, 7L, false)).thenReturn(failedRowWithStatus(status));
             ApiException error = assertThrows(ApiException.class, () -> service.retry(1));
             assertEquals(40001, error.code());
         }
-        verify(sendLog, never()).requeue(anyLong(), any());
+        verify(sendLog, never()).requeue(anyLong(), any(), eq(7L), eq(false));
     }
 
     /** 并发下他人已重试（条件更新 0 行）：不报错、不写审计，返回现行值（幂等）。 */
     @Test
     void retryIsIdempotentWhenConcurrentlyRequeued() {
-        when(sendLog.find(5L)).thenReturn(failedRowWithStatus("FAILED"));
-        when(sendLog.requeue(eq(5L), any())).thenReturn(0);
-        when(sendLog.find(5L)).thenReturn(failedRowWithStatus("FAILED"));
+        when(sendLog.find(5L, 7L, false)).thenReturn(failedRowWithStatus("FAILED"));
+        when(sendLog.requeue(eq(5L), any(), eq(7L), eq(false))).thenReturn(0);
+        when(sendLog.find(5L, 7L, false)).thenReturn(failedRowWithStatus("FAILED"));
 
         NotifySendLogService.RetryResult result = service.retry(5);
 

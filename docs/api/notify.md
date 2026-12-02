@@ -109,3 +109,7 @@ send_status 口径：`QUEUED`（短信待 E09-T05 汇总发送）/ `SENT`（站�
 - 发送记录按事件 / 渠道 / 结果 / 日期 / 接收人可查（E09-T07 `NotifySendLogsIT`）；失败重试回 QUEUED 且保留原失败原因。
 - 个人关闭非逾期类短信后：该事件 SMS 记 SKIPPED、站内信照发；逾期类在租户不允许时 PUT 含 TASK_OVERDUE → 40001。
 - Webhook（E09-T06 `WebhookSsrfGuardTest` / `WebhookAdminServiceTest` / `WebhookDeliveryServiceTest` / `WebhookEventSubscriberTest` + `WebhookConfigIT` / `WebhookDeliveryIT`）：内网 / 回环 / 链路本地 / 非 HTTPS / userinfo 保存即 40001（公网用字面量 IP 不依赖 DNS）；签名头在测试里用独立 JCE 实现验签（RFC 4231 向量锁 CryptoService.hmacSha256Hex）；负载无患者字段；退避 1×/2×/4×、耗尽 FAILED、重投重新计数；投递前地址复核不过不出网；test 接口回显签名与实际请求一致。
+
+## 研究通知（RS-12）
+
+收件箱在分页、未读计数和标记已读时按实时项目成员身份与患者范围过滤研究通知，发送日志查询和重试按操作者范围过滤。研究任务定位使用新的 RESEARCH_TASK 类型，接口和短信汇总范围见 [研究待办、通知与跳转](research.md#研究待办通知与跳转rs-12)。

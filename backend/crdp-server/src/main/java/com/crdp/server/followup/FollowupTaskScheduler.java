@@ -3,6 +3,7 @@ package com.crdp.server.followup;
 import com.crdp.followup.plan.domain.PlanDateCalculator;
 import com.crdp.followup.stats.app.NodeOccurrenceRefreshService;
 import com.crdp.followup.task.app.FollowupTaskCreationService;
+import com.crdp.followup.task.app.ResearchTaskSchedulingService;
 import com.crdp.framework.job.TenantJobResult;
 import java.time.Instant;
 import java.util.List;
@@ -30,12 +31,15 @@ public class FollowupTaskScheduler {
     private static final Logger log = LoggerFactory.getLogger(FollowupTaskScheduler.class);
 
     private final FollowupTaskCreationService creationService;
+    private final ResearchTaskSchedulingService researchScheduling;
     private final NodeOccurrenceRefreshService statsRefreshService;
 
     public FollowupTaskScheduler(
             FollowupTaskCreationService creationService,
-            NodeOccurrenceRefreshService statsRefreshService) {
+            NodeOccurrenceRefreshService statsRefreshService,
+            ResearchTaskSchedulingService researchScheduling) {
         this.creationService = creationService;
+        this.researchScheduling = researchScheduling;
         this.statsRefreshService = statsRefreshService;
     }
 
@@ -51,6 +55,14 @@ public class FollowupTaskScheduler {
 
     private void run(String trigger) {
         runCreation(trigger);
+        try {
+            var results =
+                    researchScheduling.runForDate(PlanDateCalculator.businessToday(Instant.now()));
+            long failed = results.stream().filter(result -> !result.success()).count();
+            if (failed > 0) log.warn("研究排期有失败租户 trigger={} failed={}", trigger, failed);
+        } catch (RuntimeException ex) {
+            log.error("研究排期执行失败 trigger={}", trigger, ex);
+        }
         runStatsRefresh(trigger);
     }
 

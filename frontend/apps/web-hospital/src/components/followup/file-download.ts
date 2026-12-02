@@ -4,14 +4,25 @@
  * WatermarkPreview 只抛 download 事件，各入口（全院列表 / 上传对话框）共用本函数；
  * 失败返回 false，调用方按提示文案提示（与 AudioPlayer 口径一致）。
  */
-import { getFileDownloadUrl } from '#/api/core/file';
+import { getFileDownloadUrl, getResearchDownloadBlob } from '#/api/core/file';
 
 export async function downloadFileById(
   fileId: number | string,
 ): Promise<boolean> {
   try {
     const grant = await getFileDownloadUrl(fileId);
-    window.location.assign(grant.url);
+    if (grant.sessionRequired) {
+      const blobUrl = URL.createObjectURL(
+        await getResearchDownloadBlob(grant.url),
+      );
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = grant.originalName;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } else {
+      window.location.assign(grant.url);
+    }
     return true;
   } catch {
     return false;

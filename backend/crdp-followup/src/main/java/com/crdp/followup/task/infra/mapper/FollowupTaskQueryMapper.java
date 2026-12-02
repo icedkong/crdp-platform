@@ -9,9 +9,9 @@ import org.apache.ibatis.annotations.Select;
 /**
  * 我的任务 / 任务列表（E15-T02 / A-FU-004、C-FU-020；docs/api/followup.md §2，页面 /followup/task，pages.md §7）。
  *
- * <p>患者面数据（fu_task / pt_patient / fu_enrollment 均在 {@code ControlledTables}）按语句上的
+ * <p>患者面数据（fu_legacy_task / pt_patient / fu_enrollment 均在 {@code ControlledTables}）按语句上的
  * {@code @DataScope(resource = "patient")} 出行：拦截器改写后越范围患者的任务直接不可见，范围为空追加 {@code AND (1 = 0)}
- * 返回空列表（AGENTS §5.2）； 「仅本人负责的患者」快照另含任务负责人分支（fu_task.assignee_id，A-WARD-003）。
+ * 返回空列表（AGENTS §5.2）； 「仅本人负责的患者」快照另含任务负责人分支（fu_legacy_task.assignee_id，A-WARD-003）。
  *
  * <p>姓名 / 病案号检索词（keyword）为盲索引精确匹配（与患者列表 E13-T04 同口径，不做模糊）；行内姓名 / 病案号只输出脱敏值（应用层解密后掩码，AGENTS §5.3）。
  *
@@ -88,12 +88,12 @@ public interface FollowupTaskQueryMapper {
                    t.status, t.complete_kind AS completeKind, t.create_type AS createType,
                    t.record_id AS recordId, t.assignee_id AS assigneeId,
                    u.display_name AS assigneeName, COALESCE(e.doctor_next_date, e.next_plan_date) AS nextPlanDate
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN ward w ON w.id = pt.ward_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             LEFT JOIN sys_user u ON u.id = t.assignee_id
-            LEFT JOIN fu_enrollment e ON e.id = t.enrollment_id
+            LEFT JOIN fu_legacy_enrollment e ON e.id = t.enrollment_id
             WHERE 1 = 1
             <if test="c.nameBlind != null">
               AND (pt.name_blind = #{c.nameBlind} OR pt.mrn_blind = #{c.mrnBlind})
@@ -144,7 +144,7 @@ public interface FollowupTaskQueryMapper {
             """
             <script>
             SELECT COUNT(*)
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             WHERE 1 = 1
@@ -199,7 +199,7 @@ public interface FollowupTaskQueryMapper {
                         (SELECT uw.ward_id FROM sys_user_ward uw WHERE uw.user_id = #{c.userId})
                    THEN 1 ELSE 0 END) AS ward,
               COUNT(*) AS total
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             WHERE 1 = 1
@@ -246,12 +246,12 @@ public interface FollowupTaskQueryMapper {
                    t.status, t.complete_kind AS completeKind, t.create_type AS createType,
                    t.record_id AS recordId, t.assignee_id AS assigneeId,
                    u.display_name AS assigneeName, COALESCE(e.doctor_next_date, e.next_plan_date) AS nextPlanDate
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN ward w ON w.id = pt.ward_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             LEFT JOIN sys_user u ON u.id = t.assignee_id
-            LEFT JOIN fu_enrollment e ON e.id = t.enrollment_id
+            LEFT JOIN fu_legacy_enrollment e ON e.id = t.enrollment_id
             WHERE t.record_id = #{recordId}
             """)
     TaskRowRaw taskContextByRecordId(@Param("recordId") long recordId);
@@ -264,7 +264,7 @@ public interface FollowupTaskQueryMapper {
     @Select(
             """
             SELECT t.plan_date
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             WHERE t.id = #{id}
             """)
@@ -288,12 +288,12 @@ public interface FollowupTaskQueryMapper {
                    t.status, t.complete_kind AS completeKind, t.create_type AS createType,
                    t.record_id AS recordId, t.assignee_id AS assigneeId,
                    u.display_name AS assigneeName, COALESCE(e.doctor_next_date, e.next_plan_date) AS nextPlanDate
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN ward w ON w.id = pt.ward_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             LEFT JOIN sys_user u ON u.id = t.assignee_id
-            LEFT JOIN fu_enrollment e ON e.id = t.enrollment_id
+            LEFT JOIN fu_legacy_enrollment e ON e.id = t.enrollment_id
             WHERE 1 = 1
             <if test="c.nameBlind != null">
               AND (pt.name_blind = #{c.nameBlind} OR pt.mrn_blind = #{c.mrnBlind})
@@ -374,7 +374,7 @@ public interface FollowupTaskQueryMapper {
             """
             <script>
             SELECT t.id AS taskId, t.plan_date AS planDate
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             WHERE t.id IN
             <foreach collection="taskIds" item="item" open="(" separator="," close=")">#{item}</foreach>
@@ -416,7 +416,7 @@ public interface FollowupTaskQueryMapper {
                    t.plan_date AS planDate, t.window_start AS windowStart, t.window_end AS windowEnd,
                    t.status, t.complete_kind AS completeKind, t.create_type AS createType,
                    t.record_id AS recordId, t.completed_at AS completedAt
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             LEFT JOIN fu_plan_node sn ON sn.id = n.parent_id
@@ -437,7 +437,7 @@ public interface FollowupTaskQueryMapper {
     @Select(
             """
             SELECT e.id, p.name AS planName, COALESCE(e.doctor_next_date, e.next_plan_date) AS nextPlanDate
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient pt ON pt.id = e.patient_id AND pt.deleted = 0
             LEFT JOIN fu_plan p ON p.id = e.plan_id
             WHERE e.patient_id = #{patientId} AND e.status = 'ACTIVE'
@@ -454,7 +454,7 @@ public interface FollowupTaskQueryMapper {
     @Select(
             """
             SELECT e.id, p.name AS planName, e.start_date AS startDate, e.status
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient pt ON pt.id = e.patient_id AND pt.deleted = 0
             LEFT JOIN fu_plan p ON p.id = e.plan_id
             WHERE e.patient_id = #{patientId}

@@ -62,7 +62,8 @@ final class RestrictedScopeRewriter {
     private static final String SCOPED_PATIENT_ALIAS = "crdp_p";
 
     /** 「仅本人负责的患者」的任务负责人分支：表名 → 负责人列。目前只有任务表（fu_task.assignee_id）； 其余子表归属患者，由患者侧条件覆盖。 */
-    private static final Map<String, String> SELF_OWNER_COLUMNS = Map.of("fu_task", "assignee_id");
+    private static final Map<String, String> SELF_OWNER_COLUMNS =
+            Map.of("fu_task", "assignee_id", "fu_legacy_task", "assignee_id");
 
     private static final Pattern CONTROLLED_WORD =
             Pattern.compile("(?i)\\b(" + String.join("|", ControlledTables.NAMES) + ")\\b");
@@ -262,7 +263,7 @@ final class RestrictedScopeRewriter {
     private Expression assignedPatientCondition(String patientQualifier) {
         try {
             return CCJSqlParserUtil.parseCondExpression(
-                    "EXISTS (SELECT 1 FROM fu_task crdp_owned_task WHERE crdp_owned_task.patient_id = "
+                    "EXISTS (SELECT 1 FROM fu_legacy_task crdp_owned_task WHERE crdp_owned_task.patient_id = "
                             + patientQualifier
                             + ".id AND crdp_owned_task.assignee_id = "
                             + userId

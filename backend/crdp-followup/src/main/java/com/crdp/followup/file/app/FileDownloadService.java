@@ -47,6 +47,8 @@ public class FileDownloadService {
     private final FilePreviewService.ContactAudioScopePort contactScope;
     private final ReportFileScopePort reportScope;
 
+    private final PreviewAccessService access;
+
     public FileDownloadService(
             SysFileMapper files,
             ObjectStorage storage,
@@ -55,7 +57,9 @@ public class FileDownloadService {
             FileDownloadProperties properties,
             StringRedisTemplate redis,
             FilePreviewService.ContactAudioScopePort contactScope,
-            ReportFileScopePort reportScope) {
+            ReportFileScopePort reportScope,
+            PreviewAccessService access) {
+        this.access = access;
         this.files = files;
         this.storage = storage;
         this.signer = signer;
@@ -73,7 +77,8 @@ public class FileDownloadService {
             String format,
             String mime,
             String originalName,
-            long sizeBytes) {}
+            long sizeBytes,
+            boolean sessionRequired) {}
 
     /** 取流结果：原始字节 + MIME + 文件名（附件返回，不缓存）。 */
     public record DownloadContent(byte[] body, String mime, String originalName) {}
@@ -96,7 +101,19 @@ public class FileDownloadService {
         FilePreviewService.requireUploaderIfUnlinked(audioLinked, report != null, row, principal);
         relativeKeyOf(row.getObjectKey(), principal.tenantCode());
         Instant expiresAt = Instant.now().plusSeconds(properties.effectiveTtlSeconds());
-        String token = signer.sign(principal.tenantId(), principal.tenantCode(), fileId, expiresAt);
+        boolean research = reportScope.isResearchFile(fileId);
+        if (research && report == null) throw notFound();
+        String token =
+                research
+                        ? signer.sign(
+                                principal.tenantId(),
+                                principal.tenantCode(),
+                                fileId,
+                                expiresAt,
+                                principal.sessionId())
+                        : signer.sign(
+                                principal.tenantId(), principal.tenantCode(), fileId, expiresAt);
+
         audit.append(
                 AuditEntry.dataAccess("file", "DOWNLOAD")
                         .eventType("FILE_DOWNLOAD")
@@ -124,7 +141,8 @@ public class FileDownloadService {
                 row.getFormatCode(),
                 row.getMimeType(),
                 row.getOriginalName(),
-                row.getSizeBytes());
+                row.getSizeBytes(),
+                research);
     }
 
     /**
@@ -145,6 +163,7 @@ public class FileDownloadService {
                     if (blocked(row)) {
                         throw notFound();
                     }
+                    requireResearchGrant(grant);
                     byte[] body =
                             storage.get(relativeKeyOf(row.getObjectKey(), grant.tenantCode()));
                     if (body == null) {
@@ -156,8 +175,21 @@ public class FileDownloadService {
                         throw notFound();
                     }
                     if (blocked(files.find(grant.fileId()))) throw notFound();
+                    requireResearchGrant(grant);
                     return new DownloadContent(body, row.getMimeType(), row.getOriginalName());
                 });
+    }
+
+    private void requireResearchGrant(FileDownloadSigner.Grant grant) {
+        if (!reportScope.isResearchFile(grant.fileId()) && grant.sessionId() == null) return;
+        if (grant.sessionId() == null) throw notFound();
+        var principal = access.current();
+        if (!principal.hospital()
+                || !grant.sessionId().equals(principal.sessionId())
+                || grant.tenantId() != principal.tenantId()
+                || !grant.tenantCode().equals(principal.tenantCode())
+                || !principal.permissionCodes().contains("followup:scan:download")
+                || reportScope.requireReportFileReadable(grant.fileId()) == null) throw notFound();
     }
 
     // ---------------------------------------------------------------- 私有

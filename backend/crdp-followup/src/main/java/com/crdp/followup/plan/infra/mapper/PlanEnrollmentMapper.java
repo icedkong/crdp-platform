@@ -24,7 +24,7 @@ import org.apache.ibatis.annotations.Update;
  * <ul>
  *   <li>「该患者在该计划族是否已在组」是唯一性约束口径（uk_fu_enrollment_active），与病案号全院查重同思路；
  *   <li>患者是否可入组（在册、未死亡）同理只取状态位；
- *   <li>「随访完成次数」是对 fu_task 的管理口径聚合计数（A-FU-022 列），与计划列表「在组人数」同口径（PlanMapper）。
+ *   <li>「随访完成次数」是对 fu_legacy_task 的管理口径聚合计数（A-FU-022 列），与计划列表「在组人数」同口径（PlanMapper）。
  * </ul>
  */
 @Mapper
@@ -51,7 +51,7 @@ public interface PlanEnrollmentMapper {
             String removeReason,
             LocalDateTime enrolledAt) {}
 
-    /** 完成次数聚合行（fu_task 管理口径计数，不输出患者数据）。 */
+    /** 完成次数聚合行（fu_legacy_task 管理口径计数，不输出患者数据）。 */
     record CompletedCountRow(long enrollmentId, long completed) {}
 
     /** 入组行（E14-T06 暂停 / 恢复 / 移出操作对象）：只取入组与患者状态位，不含患者明细。 患者在册与否、操作者数据范围由调用方先行校验。 */
@@ -82,7 +82,7 @@ public interface PlanEnrollmentMapper {
                     "「已在组」是 uk_fu_enrollment_active 的唯一性口径（患者 × 计划族），只取存在性，"
                             + "不输出患者或入组明细（与病案号全院查重同思路）")
     @Select(
-            "SELECT id FROM fu_enrollment WHERE patient_id = #{patientId}"
+            "SELECT id FROM fu_legacy_enrollment WHERE patient_id = #{patientId}"
                     + " AND active_key = #{planCode} LIMIT 1")
     Long findActiveIdByPatientAndPlanCode(
             @Param("patientId") long patientId, @Param("planCode") String planCode);
@@ -97,7 +97,7 @@ public interface PlanEnrollmentMapper {
                             + " uk_fu_enrollment_active 的唯一性口径（患者 × 计划族），只取编码，"
                             + "不输出患者或入组明细")
     @Select(
-            "SELECT DISTINCT plan_code FROM fu_enrollment"
+            "SELECT DISTINCT plan_code FROM fu_legacy_enrollment"
                     + " WHERE patient_id = #{patientId} AND status IN ('ACTIVE', 'PAUSED')")
     List<String> findActivePlanCodes(long patientId);
 
@@ -116,7 +116,7 @@ public interface PlanEnrollmentMapper {
     @Select(
             """
             <script>
-            SELECT patient_id AS patientId, status FROM fu_enrollment
+            SELECT patient_id AS patientId, status FROM fu_legacy_enrollment
             WHERE plan_code = #{planCode} AND patient_id IN
               <foreach collection="ids" item="item" open="(" separator="," close=")">#{item}</foreach>
             </script>
@@ -147,7 +147,7 @@ public interface PlanEnrollmentMapper {
                    w.name AS wardName, e.mode, e.status,
                    e.pause_reason AS pauseReason, e.remove_reason AS removeReason,
                    e.created_at AS enrolledAt
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient p ON p.id = e.patient_id AND p.deleted = 0
             LEFT JOIN ward w ON w.id = p.ward_id
             WHERE e.plan_id = #{planId}
@@ -162,25 +162,25 @@ public interface PlanEnrollmentMapper {
     @Select(
             """
             SELECT COUNT(*)
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient p ON p.id = e.patient_id AND p.deleted = 0
             WHERE e.plan_id = #{planId}
             """)
     long countPatientsByPlanId(@Param("planId") long planId);
 
     /**
-     * 各入组的随访完成次数（fu_task 中状态 COMPLETED 的任务数；E15-T01 状态流转后开始累计，当前恒 0）。 管理口径聚合计数、不输出患者行，按
+     * 各入组的随访完成次数（fu_legacy_task 中状态 COMPLETED 的任务数；E15-T01 状态流转后开始累计，当前恒 0）。 管理口径聚合计数、不输出患者行，按
      * {@code @IgnoreScope} 放行（与计划列表「在组人数」同口径）。
      */
     @IgnoreScope(
             reason =
-                    "随访完成次数（A-FU-022 列）是对 fu_task 的管理口径聚合计数，不输出患者或任务行；"
+                    "随访完成次数（A-FU-022 列）是对 fu_legacy_task 的管理口径聚合计数，不输出患者或任务行；"
                             + "计划患者列表的查看者（plan:view / plan:edit）未必有患者数据范围（与 PlanMapper 在组人数同口径）")
     @Select(
             """
             <script>
             SELECT enrollment_id AS enrollmentId, COUNT(*) AS completed
-            FROM fu_task
+            FROM fu_legacy_task
             WHERE status = 'COMPLETED' AND enrollment_id IN
               <foreach collection="ids" item="item" open="(" separator="," close=")">#{item}</foreach>
             GROUP BY enrollment_id
@@ -201,7 +201,7 @@ public interface PlanEnrollmentMapper {
             SELECT e.id, e.patient_id AS patientId, e.plan_id AS planId, e.plan_code AS planCode,
                    e.mode, e.status, DATE(e.pause_from) AS pauseFrom, DATE(e.pause_to) AS pauseTo,
                    p.followup_status AS patientFollowupStatus
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient p ON p.id = e.patient_id AND p.deleted = 0
             WHERE e.id = #{enrollmentId}
             """)
@@ -214,7 +214,7 @@ public interface PlanEnrollmentMapper {
                             + "校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_enrollment
+            UPDATE fu_legacy_enrollment
             SET status = 'PAUSED', pause_reason = #{reason},
                 pause_from = CURRENT_TIMESTAMP(3), pause_to = NULL
             WHERE id = #{enrollmentId} AND status = 'ACTIVE'
@@ -228,7 +228,7 @@ public interface PlanEnrollmentMapper {
                             + "校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_enrollment
+            UPDATE fu_legacy_enrollment
             SET status = 'ACTIVE', pause_to = CURRENT_TIMESTAMP(3)
             WHERE id = #{enrollmentId} AND status = 'PAUSED'
             """)
@@ -241,7 +241,7 @@ public interface PlanEnrollmentMapper {
             reason = "入组移出（E14-T06）：按入组 id 定向 UPDATE（状态守卫在组），调用方已做患者数据范围" + "校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_enrollment
+            UPDATE fu_legacy_enrollment
             SET status = 'REMOVED', remove_reason = #{reason}
             WHERE id = #{enrollmentId} AND status IN ('ACTIVE', 'PAUSED')
             """)
@@ -251,7 +251,7 @@ public interface PlanEnrollmentMapper {
     @IgnoreScope(reason = "患者级随访状态流转判定（E14-T06）：只取在组入组计数，不输出患者或入组明细；" + "与计划患者列表的管理口径计数同思路")
     @Select(
             """
-            SELECT COUNT(*) FROM fu_enrollment
+            SELECT COUNT(*) FROM fu_legacy_enrollment
             WHERE patient_id = #{patientId} AND id <> #{excludeEnrollmentId}
               AND status IN ('ACTIVE', 'PAUSED')
             """)
@@ -263,7 +263,7 @@ public interface PlanEnrollmentMapper {
     @IgnoreScope(reason = "患者级随访状态流转判定（E14-T06）：只取已暂停入组计数，不输出患者或入组明细")
     @Select(
             """
-            SELECT COUNT(*) FROM fu_enrollment
+            SELECT COUNT(*) FROM fu_legacy_enrollment
             WHERE patient_id = #{patientId} AND id <> #{excludeEnrollmentId} AND status = 'PAUSED'
             """)
     int countOtherPaused(
@@ -288,7 +288,7 @@ public interface PlanEnrollmentMapper {
     @Select(
             """
             SELECT id, plan_id AS planId, plan_code AS planCode, mode, status
-            FROM fu_enrollment
+            FROM fu_legacy_enrollment
             WHERE patient_id = #{patientId} AND status IN ('ACTIVE', 'PAUSED')
             ORDER BY id
             """)
@@ -296,7 +296,7 @@ public interface PlanEnrollmentMapper {
 
     @IgnoreScope(reason = "补录提交已核验患者范围；锁定当前 ACTIVE 入组防止暂停 / 终止竞争，仅内部状态处置")
     @Select(
-            "SELECT e.id,e.plan_id AS planId,e.plan_code AS planCode,e.mode,e.status FROM fu_enrollment e JOIN pt_patient p ON p.id=e.patient_id WHERE e.patient_id=#{patientId} AND e.status='ACTIVE' AND p.followup_status='ACTIVE' AND p.deleted=0 ORDER BY e.id FOR UPDATE")
+            "SELECT e.id,e.plan_id AS planId,e.plan_code AS planCode,e.mode,e.status FROM fu_legacy_enrollment e JOIN pt_patient p ON p.id=e.patient_id WHERE e.patient_id=#{patientId} AND e.status='ACTIVE' AND p.followup_status='ACTIVE' AND p.deleted=0 ORDER BY e.id FOR UPDATE")
     List<SwitchableEnrollmentRow> lockActiveBackfillEnrollments(long patientId);
 
     /**
@@ -309,7 +309,7 @@ public interface PlanEnrollmentMapper {
                             + "患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_enrollment
+            UPDATE fu_legacy_enrollment
             SET status = 'SWITCHED', switch_reason = #{reason}
             WHERE id = #{enrollmentId} AND status IN ('ACTIVE', 'PAUSED')
             """)
@@ -326,7 +326,7 @@ public interface PlanEnrollmentMapper {
                             + "已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_enrollment
+            UPDATE fu_legacy_enrollment
             SET mode = #{mode}, eri_since = #{eriSince}
             WHERE id = #{enrollmentId} AND status IN ('ACTIVE', 'PAUSED')
             """)
@@ -344,7 +344,7 @@ public interface PlanEnrollmentMapper {
     @Select(
             """
             SELECT id, mode, eri_since AS eriSince
-            FROM fu_enrollment
+            FROM fu_legacy_enrollment
             WHERE patient_id = #{patientId} AND status IN ('ACTIVE', 'PAUSED') AND mode = 'ERI'
             ORDER BY id DESC
             LIMIT 1

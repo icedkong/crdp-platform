@@ -1,5 +1,6 @@
 package com.crdp.followup.notice.infra.mapper;
 
+import com.crdp.framework.datascope.IgnoreScope;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -12,7 +13,18 @@ import org.apache.ibatis.annotations.Update;
  * ControlledTables（个人收件箱按 recipient_id 隔离，不属患者数据范围改写）， 本人以外一律 40400 由应用层判定。
  */
 @Mapper
+@IgnoreScope(reason = "只读本人收件箱，研究任务须经实时研究授权视图过滤")
 public interface NoticeMessageMapper {
+
+    String VISIBLE =
+            """
+        AND (research_task_id IS NULL
+        <if test="research">
+          OR EXISTS (SELECT 1 FROM rs_notice_task_access a
+            WHERE a.task_id=ntf_message.research_task_id AND a.user_id=#{recipientId})
+        </if>
+        )
+        """;
 
     /** dedup_key 是否已投递过（重放识别；并发同键竞态由唯一键兜底）。 */
     @Select("SELECT COUNT(*) FROM ntf_message WHERE dedup_key = #{dedupKey}")
@@ -26,9 +38,10 @@ public interface NoticeMessageMapper {
             """
             INSERT INTO ntf_message
               (recipient_id, event_type, title, summary, patient_id, patient_name_cipher,
-               target_type, target_id, dedup_key, read_flag)
+               target_type, target_id, dedup_key, read_flag, research_task_id)
             VALUES (#{recipientId}, #{eventType}, #{title}, #{summary}, #{patientId},
-                    #{patientNameCipher}, #{targetType}, #{targetId}, #{dedupKey}, 0)
+                    #{patientNameCipher}, #{targetType}, #{targetId}, #{dedupKey}, 0,
+                    CASE WHEN #{targetType}='RESEARCH_TASK' THEN #{targetId} END)
             ON DUPLICATE KEY UPDATE id = id
             """)
     int insert(NoticeMessageRow row);
@@ -44,6 +57,9 @@ public interface NoticeMessageMapper {
                    read_flag AS readFlag, read_at AS readAt, created_at AS createdAt
             FROM ntf_message
             WHERE recipient_id = #{recipientId}
+            """
+                    + VISIBLE
+                    + """
             <if test="unread">AND read_flag = 0</if>
             ORDER BY id DESC
             LIMIT #{limit} OFFSET #{offset}
@@ -51,6 +67,7 @@ public interface NoticeMessageMapper {
             """)
     List<NoticeMessageRow> page(
             @Param("recipientId") long recipientId,
+            @Param("research") boolean research,
             @Param("unread") boolean unread,
             @Param("offset") int offset,
             @Param("limit") int limit);
@@ -61,38 +78,65 @@ public interface NoticeMessageMapper {
             <script>
             SELECT COUNT(*) FROM ntf_message
             WHERE recipient_id = #{recipientId}
+            """
+                    + VISIBLE
+                    + """
             <if test="unread">AND read_flag = 0</if>
             </script>
             """)
-    long count(@Param("recipientId") long recipientId, @Param("unread") boolean unread);
+    long count(
+            @Param("recipientId") long recipientId,
+            @Param("research") boolean research,
+            @Param("unread") boolean unread);
 
     /** 单条（应用层核对本人所有，越权 40400）。 */
     @Select(
             """
+            <script>
             SELECT id, recipient_id AS recipientId, event_type AS eventType, title, summary,
                    patient_id AS patientId, patient_name_cipher AS patientNameCipher,
                    target_type AS targetType, target_id AS targetId,
                    dedup_key AS dedupKey,
                    read_flag AS readFlag, read_at AS readAt, created_at AS createdAt
-            FROM ntf_message WHERE id = #{id}
+            FROM ntf_message WHERE id = #{id} AND recipient_id=#{recipientId}
+            """
+                    + VISIBLE
+                    + """
+            </script>
             """)
-    NoticeMessageRow find(@Param("id") long id);
+    NoticeMessageRow find(
+            @Param("id") long id,
+            @Param("recipientId") long recipientId,
+            @Param("research") boolean research);
 
     /** 标已读（本人 + 未读才更新；已读再标幂等返回 0）。 */
     @Update(
             """
+            <script>
             UPDATE ntf_message
             SET read_flag = 1, read_at = CURRENT_TIMESTAMP(3)
             WHERE id = #{id} AND recipient_id = #{recipientId} AND read_flag = 0
+            """
+                    + VISIBLE
+                    + """
+            </script>
             """)
-    int markRead(@Param("id") long id, @Param("recipientId") long recipientId);
+    int markRead(
+            @Param("id") long id,
+            @Param("recipientId") long recipientId,
+            @Param("research") boolean research);
 
     /** 全部已读：只影响本人未读行，返回条数。 */
     @Update(
             """
+            <script>
             UPDATE ntf_message
             SET read_flag = 1, read_at = CURRENT_TIMESTAMP(3)
             WHERE recipient_id = #{recipientId} AND read_flag = 0
+            """
+                    + VISIBLE
+                    + """
+            </script>
             """)
-    int markAllRead(@Param("recipientId") long recipientId);
+    int markAllRead(@Param("recipientId") long recipientId, @Param("research") boolean research);
 }

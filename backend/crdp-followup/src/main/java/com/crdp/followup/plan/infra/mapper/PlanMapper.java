@@ -64,7 +64,7 @@ public interface PlanMapper {
             Integer sortNo) {}
 
     String ACTIVE_COUNT =
-            "(SELECT COUNT(*) FROM fu_enrollment e"
+            "(SELECT COUNT(*) FROM fu_legacy_enrollment e"
                     + " WHERE e.plan_id = p.id AND e.status = 'ACTIVE')";
 
     String PLAN_COLUMNS =
