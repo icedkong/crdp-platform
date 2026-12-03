@@ -29,12 +29,15 @@ import {
   fetchResearchProject,
   listResearchProjects,
 } from '#/api/core/research';
+import { useBreakpoint } from '#/reference/use-breakpoint';
 import { usePermission } from '#/reference/use-permission';
 import { useAuthStore, useTenantViewStore } from '#/store';
 
 import { isResearchDenied, researchError } from './logic';
+import ProjectImports from './project-imports.vue';
 import ProjectMembers from './project-members.vue';
 import ProjectProtocols from './project-protocols.vue';
+import ProjectStatistics from './project-statistics.vue';
 import ProjectWork from './project-work.vue';
 import ResearchUserPicker from './research-user-picker.vue';
 
@@ -46,6 +49,7 @@ const users = useUserStore();
 const auth = useAuthStore();
 const tenantView = useTenantViewStore();
 const { hasPermission } = usePermission();
+const { isDesktop, isMobile } = useBreakpoint();
 
 const projectId = computed(() => route.query.project);
 const permissionVersion = computed(
@@ -75,8 +79,18 @@ const canViewProtocols = computed(() =>
   hasPermission('research:protocol:view'),
 );
 const canViewWork = computed(() => hasPermission('research:record:view'));
+/** 导入分段仅桌面；统计分段桌面与平板可用（research-pages.md）。 */
+const canImport = computed(
+  () => isDesktop.value && hasPermission('research:import:manage'),
+);
+const canViewStatistics = computed(
+  () => !isMobile.value && hasPermission('research:stats:view'),
+);
 const section = computed(() => {
   if (route.query.section === 'work' && canViewWork.value) return 'work';
+  if (route.query.section === 'imports' && canImport.value) return 'imports';
+  if (route.query.section === 'statistics' && canViewStatistics.value)
+    return 'statistics';
   if (
     canManage.value &&
     (route.query.section === 'members' || !canViewProtocols.value)
@@ -296,7 +310,12 @@ onUnmounted(() => {
           <Button @click="go()">返回项目列表</Button>
         </div>
         <Space
-          v-if="canViewWork || (canManage && canViewProtocols)"
+          v-if="
+            canViewWork ||
+            (canManage && canViewProtocols) ||
+            canImport ||
+            canViewStatistics
+          "
           class="mb-4"
         >
           <Button
@@ -320,6 +339,22 @@ onUnmounted(() => {
           >
             研究待办
           </Button>
+          <Button
+            v-if="canViewStatistics"
+            data-testid="research-section-statistics"
+            :type="section === 'statistics' ? 'primary' : 'default'"
+            @click="go(project.id, 'statistics')"
+          >
+            统计
+          </Button>
+          <Button
+            v-if="canImport"
+            data-testid="research-section-imports"
+            :type="section === 'imports' ? 'primary' : 'default'"
+            @click="go(project.id, 'imports')"
+          >
+            导入
+          </Button>
         </Space>
         <ProjectMembers
           v-if="section === 'members'"
@@ -330,6 +365,18 @@ onUnmounted(() => {
         />
         <ProjectWork
           v-if="section === 'work'"
+          :key="project.id"
+          :project-id="project.id"
+          @denied="load"
+        />
+        <ProjectStatistics
+          v-if="section === 'statistics'"
+          :key="project.id"
+          :project-id="project.id"
+          @denied="load"
+        />
+        <ProjectImports
+          v-if="section === 'imports'"
           :key="project.id"
           :project-id="project.id"
           @denied="load"

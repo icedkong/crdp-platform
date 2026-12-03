@@ -26,8 +26,8 @@ import {
 } from '#/api/core';
 import { locateResearchTask, openResearchTask } from '#/api/core/research';
 import { usePermission } from '#/reference/use-permission';
+import { researchRecordRoute } from '#/views/research/participation/logic';
 
-import { researchRecordRoute } from '../research/participation/logic';
 import {
   noticeJumpLocation,
   noticeTimeText,

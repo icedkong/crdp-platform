@@ -3,12 +3,11 @@
  * 契约见 docs/api/research.md「研究导入、联系记录与前次对比」。
  */
 import type {
+  PageView,
   ResearchComparison,
   ResearchContactView,
   ResearchContactWrite,
 } from '@crdp/api';
-
-import { PageView } from '@crdp/api';
 
 import { requestClient } from '#/api/request';
 

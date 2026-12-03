@@ -296,7 +296,8 @@ export interface ResearchContactWrite {
   nextContactTime?: null | string;
   note?: null | string;
   result: ResearchContactResult;
-  taskId?: null | number;
+  /** 关联的本入组任务（与任务、入组 ID 一样按字符串传递，避免长 ID 失真）；不关联时为 null。 */
+  taskId?: null | string;
 }
 
 export interface ResearchContactView {
