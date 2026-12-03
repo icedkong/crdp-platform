@@ -309,3 +309,17 @@ it('没有启用对比规则时不显示对比口径', async () => {
     false,
   );
 });
+
+it('对照录入写入草稿后重新加载记录，表单换成服务端数据', async () => {
+  contact.comparison.mockResolvedValue({ previous: null, rules: [] });
+  api.fetch.mockResolvedValue(detail('29', '39', '映射写入的答案（示例）'));
+  const wrapper = editor('29', '39');
+  await flushPromises();
+  expect(api.fetch).toHaveBeenCalledTimes(1);
+  wrapper.findComponent('[data-testid=research-reports]').vm.$emit('mapped');
+  await flushPromises();
+  expect(api.fetch).toHaveBeenCalledTimes(2);
+  expect(
+    (wrapper.get('[data-testid=answer]').element as HTMLInputElement).value,
+  ).toBe('映射写入的答案（示例）');
+});

@@ -218,8 +218,8 @@ const columns = [
       </Space>
     </div>
     <p class="hint mb-3">
-      报告与附件只属于本研究记录（{{ locationText }}）；入组退出后{{
-        active ? '' : '只读'
+      报告与附件只属于本研究记录（{{ locationText }}）{{
+        active ? '' : '；本次入组已退出，只读'
       }}
     </p>
     <Skeleton v-if="loading" active />

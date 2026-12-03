@@ -262,6 +262,24 @@ async function load(preserve = false) {
   }
 }
 
+/**
+ * 对照录入了草稿：表单要换成服务端最新数据。有未暂存的修改时先暂存再重载，避免丢掉用户正在填写的内容；
+ * 暂存失败（离线等）时仍以服务端为准重载，本机草稿在下一次打开时仍可恢复。
+ */
+async function afterMapping() {
+  if (dirty.value && !readonly.value && !busy.value) {
+    busy.value = true;
+    try {
+      await autosave.saveNow();
+    } catch {
+      // 暂存失败：本机草稿仍在，直接重载
+    } finally {
+      busy.value = false;
+    }
+  }
+  await load();
+}
+
 /** 前次对比读取失败不影响记录本身（访问权限已由记录详情校验），按没有对比处理。 */
 async function loadComparison(token: number) {
   comparison.value = null;
@@ -595,8 +613,7 @@ onUnmounted(() => {
           :patient-id="patientId"
           :record-id="recordId"
           :submitted="detail.record.status !== 'DRAFT'"
-          class="print-hidden"
-          @mapped="load()"
+          @mapped="afterMapping"
           @refresh="load()"
         />
         <div

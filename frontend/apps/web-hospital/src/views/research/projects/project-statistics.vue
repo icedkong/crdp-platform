@@ -117,16 +117,33 @@ function countOf(code: ResearchStatsMetric): null | number {
 
 const drill = ref<{
   expected: null | number;
+  filters: ResearchStatsFilters;
   metric: ResearchStatsMetric;
   open: boolean;
 }>({
   expected: null,
+  filters: {},
   metric: 'PATIENTS',
   open: false,
 });
 
-function openDrill(metric: ResearchStatsMetric, expected: null | number) {
-  drill.value = { expected, metric, open: true };
+/**
+ * 点数字看明细。指标卡带入当前筛选；责任医生分组表里的数字再限定到该医生
+ * （doctorId=0 表示未分配），明细与被点的数字同一口径。
+ */
+function openDrill(
+  metric: ResearchStatsMetric,
+  expected: null | number,
+  doctor?: ResearchDoctorWorkload,
+) {
+  drill.value = {
+    expected,
+    filters: doctor
+      ? { ...filters.value, doctorId: Number(doctor.doctorId) }
+      : filters.value,
+    metric,
+    open: true,
+  };
 }
 
 const exportOpen = ref(false);
@@ -249,6 +266,7 @@ const workloadColumns = [
               openDrill(
                 column.key.toUpperCase() as ResearchStatsMetric,
                 record[column.key],
+                record as ResearchDoctorWorkload,
               )
             "
           >
@@ -266,7 +284,7 @@ const workloadColumns = [
     <ResearchStatsDrillDrawer
       v-model:open="drill.open"
       :expected="drill.expected"
-      :filters="filters"
+      :filters="drill.filters"
       :metric="drill.metric"
       :project-id="projectId"
       @denied="emit('denied')"
