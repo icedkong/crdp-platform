@@ -1,7 +1,7 @@
 /**
  * RS-11 / RS-16：研究导入。前缀 `/research/projects/{project}/imports`；契约见
- * docs/api/research.md「研究导入、联系记录与前次对比」。需要 research:import:manage、
- * 功能开关 wide_import 与有效项目成员身份；查询和操作作业需要当前操作者是创建者，
+ * docs/api/research.md「研究导入、联系记录与前次对比」。需要 research:import:manage
+ * 与有效项目成员身份（不随普通历史导入的开关 wide_import，RS-16a 已解绑）；查询和操作作业需要当前操作者是创建者，
  * 且各有效行的患者仍在本人数据范围内（越范围返回 40400）。
  */
 import type { PageView, ResearchImportJob } from '@crdp/api';

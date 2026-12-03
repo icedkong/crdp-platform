@@ -39,8 +39,8 @@ import org.springframework.test.context.ActiveProfiles;
  *   <li>模块级配置：默认取模块定义、租户覆盖、未知配置项 40001、未开通 40901；
  *   <li>开通记录（PLT-MOD-009）与权限控制（无 platform:tenant:module:open 40300）；
  *   <li>新建向导带 modules：base + followup 落 OPEN、配置初始化、菜单可见。
- *   <li>科研模块（F2 拆分后的 15
- *       个按序场景，见「科研场景链」）：开通与建项、成员授权、方案版本、入组、基线、排期与范围、通知、记录、联系、导入、对比、统计与导出（敏感权限，须平台放开）、报告、方案基线用途校验、移除成员。
+ *   <li>科研模块（F2 拆分后的 16 个按序场景，见「科研场景链」）：开通与建项、成员授权、方案版本、入组、基线、排期与范围、通知、记录、联系、导入（在普通导入开关 wide_import
+ *       关闭的情况下跑通，RS-16a）、对比、统计与导出（敏感权限，须平台放开）、报告、方案基线用途校验、移除成员、关闭影响评估带在组人数（RS-16a）。
  * </ol>
  *
  * <p>门控 CRDP_IT_MYSQL_PORT（docker compose 的 MySQL 与 Redis），自建自清（恢复模块状态、删除本 IT 的 开通记录 / 审计 /
@@ -1282,7 +1282,29 @@ class PlatformTenantModuleMySqlIT {
                     f.joinedB = data(joinedB).get("id").toString();
                     f.baselineA = baselineA;
                     f.baselineB = baselineB;
+                    // RS-16a：平台端关闭模块的影响评估带研究在组人数（此时两项目各有一条在组入组）
+                    assertCloseImpactCountsActiveEnrollments(f, 2);
                 });
+    }
+
+    /** RS-16a：平台端关闭模块的影响评估带研究在组人数，与租户库一致（调用时至少有 atLeast 条在组入组）。 */
+    private void assertCloseImpactCountsActiveEnrollments(ResearchFlow f, long atLeast) {
+        Map<String, Object> impact =
+                data(
+                        request(
+                                HttpMethod.GET,
+                                "/api/platform/tenants/"
+                                        + f.tenantId
+                                        + "/modules/research/close-impact",
+                                loginPlatform("platform.admin"),
+                                null));
+        assertEquals("research", impact.get("moduleCode"));
+        long active =
+                root.queryForObject(
+                        "SELECT COUNT(*) FROM " + f.prefix + "rs_enrollment WHERE status='ACTIVE'",
+                        Long.class);
+        assertTrue(active >= atLeast, "在组入组应不少于 " + atLeast + " 条：" + active);
+        assertEquals(active, ((Number) impact.get("activeEnrollmentCount")).longValue());
     }
 
     /** 场景 5：两次入组的基线互相隔离、锁定、正式保存、版本冲突。 */
@@ -1829,7 +1851,7 @@ class PlatformTenantModuleMySqlIT {
         forEachFlow("场景 9 研究联系记录", f -> verifyResearchContacts(f.a, f.b, f.aTask, f.admin));
     }
 
-    /** 场景 10：研究记录导入的校验、重试与回滚。 */
+    /** 场景 10：研究记录导入的校验、重试与回滚（RS-16a：在普通导入开关 wide_import 关闭的情况下跑通，两者已解绑）。 */
     @Test
     @Order(19)
     void research10_imports() {
@@ -1971,6 +1993,35 @@ class PlatformTenantModuleMySqlIT {
                         cleanAccessGrants(f);
                         cleanExportGrant(f);
                     }
+                });
+    }
+
+    /** 场景 16（RS-16a）：场景链结束后再核对一次关闭影响评估的在组人数（退出、再入组的增减都要反映）。 */
+    @Test
+    @Order(25)
+    void research16_moduleCloseImpactCountsActiveEnrollments() {
+        forEachFlow(
+                "场景 16 关闭影响评估带在组人数",
+                f -> {
+                    Map<String, Object> impact =
+                            data(
+                                    request(
+                                            HttpMethod.GET,
+                                            "/api/platform/tenants/"
+                                                    + f.tenantId
+                                                    + "/modules/research/close-impact",
+                                            loginPlatform("platform.admin"),
+                                            null));
+                    assertEquals("research", impact.get("moduleCode"));
+                    long active =
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM "
+                                            + f.prefix
+                                            + "rs_enrollment WHERE status='ACTIVE'",
+                                    Long.class);
+                    // 场景 6 起有退出与再入组，这里不断言具体人数，只核对与租户库一致
+                    assertEquals(
+                            active, ((Number) impact.get("activeEnrollmentCount")).longValue());
                 });
     }
 
@@ -2925,16 +2976,48 @@ class PlatformTenantModuleMySqlIT {
         } catch (java.io.IOException ex) {
             throw new AssertionError(ex);
         }
+        // RS-16a：科研导入与 wide_import 解绑——普通历史导入的开关关闭时，模板照常可下载，整个导入场景照常通过
+        int wideImportBefore =
+                root.queryForObject(
+                        "SELECT enabled FROM "
+                                + prefix
+                                + "cfg_feature WHERE feature_code='wide_import'",
+                        Integer.class);
         root.update(
                 "UPDATE " + prefix + "cfg_feature SET enabled=0 WHERE feature_code='wide_import'");
         try {
-            assertEquals(40301, code(request(HttpMethod.GET, ownTemplate, token, null)));
+            assertEquals(
+                    200,
+                    rest.exchange(
+                                    ownTemplate,
+                                    HttpMethod.GET,
+                                    new HttpEntity<>(headers),
+                                    byte[].class)
+                            .getStatusCode()
+                            .value());
+            verifyResearchImportJobs(
+                    a, b, token, aPath, bPath, aEnrollment, bEnrollment, node, day, patient);
         } finally {
             root.update(
                     "UPDATE "
                             + prefix
-                            + "cfg_feature SET enabled=1 WHERE feature_code='wide_import'");
+                            + "cfg_feature SET enabled=? WHERE feature_code='wide_import'",
+                    wideImportBefore);
         }
+    }
+
+    /** 场景 10 的主体（调用方已把普通导入开关 wide_import 置为关闭，验证科研导入不依赖它）。 */
+    private void verifyResearchImportJobs(
+            String a,
+            String b,
+            String token,
+            String aPath,
+            String bPath,
+            String aEnrollment,
+            String bEnrollment,
+            String node,
+            String day,
+            long patient) {
         int aOriginal = pageItems(request(HttpMethod.GET, a + "/records", token, null)).size();
         int bOriginal = pageItems(request(HttpMethod.GET, b + "/records", token, null)).size();
         var invalid = uploadResearchXlsx(aPath, token, patient, bEnrollment, node, day, "f902");

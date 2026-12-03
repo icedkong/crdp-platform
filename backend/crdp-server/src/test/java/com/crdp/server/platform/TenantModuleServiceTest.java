@@ -15,6 +15,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.crdp.followup.research.app.ResearchEnrollmentService;
 import com.crdp.framework.audit.AuditEvent;
 import com.crdp.framework.audit.AuditLogger;
 import com.crdp.framework.security.PermissionVersionStore;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -49,6 +51,8 @@ class TenantModuleServiceTest {
     private final TenantSchemaMigrator migrator = mock(TenantSchemaMigrator.class);
     private final ModuleRegistry registry = new ModuleRegistry();
     private final RoleTemplateService roleTemplates = mock(RoleTemplateService.class);
+    private final ResearchEnrollmentService researchEnrollments =
+            mock(ResearchEnrollmentService.class);
 
     private TenantModuleService service;
 
@@ -63,7 +67,8 @@ class TenantModuleServiceTest {
                         audit,
                         sessions,
                         permissionVersions,
-                        roleTemplates);
+                        roleTemplates,
+                        researchEnrollments);
         lenient().when(routing.hasTenant(anyLong())).thenReturn(true);
         lenient()
                 .when(roleTemplates.seedToTenant(anyLong(), anyString(), anyString()))
@@ -329,6 +334,28 @@ class TenantModuleServiceTest {
         assertEquals(0, impact.onlineUserCount());
         assertNull(impact.pendingTaskCount());
         assertTrue(impact.dependentModules().isEmpty());
+    }
+
+    @Test
+    void closeImpactCarriesActiveResearchEnrollmentsUnlessUnavailable() {
+        stubTenantAndModuleRows();
+        when(platform.queryForList(contains("FROM plt_module WHERE code ="), eq("research")))
+                .thenReturn(List.of(moduleRow("research", "科研项目", 0, "ON")));
+        when(platform.queryForList(contains("FROM plt_tenant_module WHERE"), eq(TENANT_ID)))
+                .thenReturn(List.of(tenantModuleRow("research", "OPEN")));
+
+        // RS-16a：经科研子域只计数，带进影响评估
+        when(researchEnrollments.activeEnrollmentCount()).thenReturn(3L);
+        assertEquals(3L, service.closeImpact(TENANT_ID, "research").activeEnrollmentCount());
+
+        // 入组表未建（租户库结构落后）或租户库未注册路由：不影响关闭评估，返回空
+        when(researchEnrollments.activeEnrollmentCount())
+                .thenThrow(
+                        new DataAccessResourceFailureException(
+                                "Table 'rs_enrollment' doesn't exist"));
+        assertNull(service.closeImpact(TENANT_ID, "research").activeEnrollmentCount());
+        when(routing.hasTenant(anyLong())).thenReturn(false);
+        assertNull(service.closeImpact(TENANT_ID, "research").activeEnrollmentCount());
     }
 
     @Test

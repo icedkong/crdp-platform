@@ -264,3 +264,7 @@
 
 - OQ-162（待定论）：功能开关之间的依赖关系，文档只写明 `eri_cycle` 依赖 `implant`（技术方案「首页卡片目录与按角色配置」：C 的接近 ERI 列表需要启用植入功能；患者总览同样先判 `implant`）。其余开关之间是否有依赖（如 `report_inbox` 与 `report`、`backfill_task_link` 与 `scan_progress`）没有文档依据，运行时也没有联动校验。暂行做法：平台登记（`FeatureCatalog`）只声明 `eri_cycle → implant`，平台端按登记做开通 / 关闭的前置校验（pages.md §11.1）；发现实际存在的依赖时补登记并同步文档。
 - OQ-163（待定论）：「租户详情 · 功能开关」页签与读接口都要求 `platform:tenant:edit`（沿用 `docs/api/platform.md` 原占位行写的权限，与模块级配置一致），只有 `platform:tenant:view` 的只读账号看不到各院开关的当前值。是否放开为只读可见（读接口改 `platform:tenant:view`、写接口不变）由人决定；暂行做法：维持现状。
+
+## 2026-12-03 科研导入解绑与统计归属（RS-16a）
+
+- OQ-164（待定论，RS-16a）：研究统计的病区 / 责任医生归属是否改为「入组时快照」。现状：`ResearchStatsMapper` 的可见入组查询直接取患者主档**当前**的 `ward_id` 与 `responsible_user_id`，筛选、责任医生分组和明细同口径；患者转病区或更换责任医生后，历史统计的归属随之变化（入组行 `rs_enrollment` 不保存病区 / 医生）。选项：① 维持现状——归属跟随主档，与普通随访统计一致，不加列；② 入组时保存病区 / 责任医生快照，统计与导出按快照归属——需要迁移给 `rs_enrollment` 加两列、入组时写入、存量入组回填，并在规格里写明「责任医生分组」指入组时还是当前。暂行做法：维持现状，`ResearchStatsAttributionTest` 固定现行口径；由人决定后再改。

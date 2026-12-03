@@ -1,6 +1,5 @@
 package com.crdp.followup.research.app;
 
-import com.crdp.followup.importer.app.ImportJobService;
 import com.crdp.followup.research.app.ResearchAccessService.Page;
 import com.crdp.followup.research.infra.mapper.ResearchEnrollmentMapper;
 import com.crdp.followup.research.infra.mapper.ResearchImportMapper;
@@ -31,7 +30,6 @@ public class ResearchImportService {
     private final ResearchProjectMapper keys;
     private final ResearchRecordService records;
     private final ResearchImportWorkbook workbook;
-    private final ImportJobService legacyImport;
     private final AuditLogger audit;
     private final ObjectMapper json;
 
@@ -42,7 +40,6 @@ public class ResearchImportService {
             ResearchProjectMapper keys,
             ResearchRecordService records,
             ResearchImportWorkbook workbook,
-            ImportJobService legacyImport,
             AuditLogger audit,
             ObjectMapper json) {
         this.scope = scope;
@@ -51,7 +48,6 @@ public class ResearchImportService {
         this.keys = keys;
         this.records = records;
         this.workbook = workbook;
-        this.legacyImport = legacyImport;
         this.audit = audit;
         this.json = json;
     }
@@ -195,9 +191,12 @@ public class ResearchImportService {
         return view(requireJob(project, id, actor), rows);
     }
 
+    /**
+     * 科研导入只看研究模块（{@code @RequireModule("research")}）、{@code research:import:manage} 与项目成员身份，
+     * 不随普通历史数据导入的开关 {@code wide_import}（RS-16a：两者已解绑）。
+     */
     private long authorize(long project) {
         long actor = ResearchAccessService.hospital().userId();
-        legacyImport.requireFeatureEnabled();
         if (enrollments.member(project, actor) == null) throw missing();
         return actor;
     }

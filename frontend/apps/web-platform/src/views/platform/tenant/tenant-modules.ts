@@ -81,7 +81,7 @@ export function validateOpenReason(reason: string): string | undefined {
   return undefined;
 }
 
-/** 关闭影响面（PLT-MOD-005）→ 二次确认文案行。 */
+/** 关闭影响面（PLT-MOD-005；RS-16a 增加研究在组人数）→ 二次确认文案行。 */
 export function impactLines(impact: TenantModuleCloseImpact): string[] {
   const lines = [
     `在线用户：${impact.onlineUserCount} 个`,
@@ -89,6 +89,11 @@ export function impactLines(impact: TenantModuleCloseImpact): string[] {
       impact.pendingTaskCount === null
         ? '暂无数据（任务表未建）'
         : `${impact.pendingTaskCount} 个`
+    }`,
+    `研究在组人数：${
+      impact.activeEnrollmentCount === null
+        ? '暂无数据（入组表未建）'
+        : `${impact.activeEnrollmentCount} 人`
     }`,
   ];
   if (impact.dependentModules.length > 0) {

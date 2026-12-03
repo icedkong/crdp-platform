@@ -1126,6 +1126,8 @@ export interface TenantModuleChangeResult {
 
 /** 关闭影响评估（PLT-MOD-005）：二次确认前展示。 */
 export interface TenantModuleCloseImpact {
+  /** 研究在组人数（RS-16a）；入组表未建或租户库不可达时为空。 */
+  activeEnrollmentCount: null | number;
   dependentModules: string[];
   moduleCode: string;
   moduleName: string;

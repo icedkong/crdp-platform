@@ -76,6 +76,11 @@ public interface ResearchEnrollmentMapper {
     @Select("SELECT COUNT(*)" + HISTORY)
     long count(long patient, long actor);
 
+    /** 平台端关闭模块的影响评估（RS-16a）：全院在组人数，只计数、不读取患者数据。 */
+    @IgnoreScope(reason = "平台端关闭模块的影响评估：只统计在组人数，不读取患者数据")
+    @Select("SELECT COUNT(*) FROM rs_enrollment WHERE status = 'ACTIVE'")
+    long countActive();
+
     @IgnoreScope(reason = "先验证项目成员；锁定本项目入组以解析患者，患者范围通过后方可返回或退出")
     @Select(
             FIELDS
