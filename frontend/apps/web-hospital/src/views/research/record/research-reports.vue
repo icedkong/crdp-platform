@@ -8,6 +8,8 @@
  */
 import type { ResearchReportItem } from '@crdp/api';
 
+import type { ResearchReportRow } from './research-report-logic';
+
 import { computed, ref, watch } from 'vue';
 
 import {
@@ -35,7 +37,6 @@ import { isResearchDenied, researchError } from '../projects/logic';
 import ResearchMappingModal from './research-mapping-modal.vue';
 import {
   researchReportError,
-  type ResearchReportRow,
   researchReportRows,
 } from './research-report-logic';
 

@@ -99,9 +99,10 @@ const filterText = computed(() =>
 );
 
 async function submitExport() {
-  const error = exportRequestError(form.metric, form.reason);
-  if (error) {
-    message.warning(error);
+  const metric = form.metric;
+  const error = exportRequestError(metric, form.reason);
+  if (!metric || error) {
+    if (error) message.warning(error);
     return;
   }
   submitting.value = true;
@@ -111,7 +112,7 @@ async function submitExport() {
         props.projectId,
         {
           doctorId: props.filters.doctorId,
-          metric: form.metric!,
+          metric,
           protocolId: props.filters.protocolId,
           reason: form.reason.trim(),
           wardId: props.filters.wardId,

@@ -108,6 +108,11 @@ const preview: ResearchMappingPreview = {
   typeName: '心脏超声',
 };
 
+function required<T>(value: T | undefined, what = '测试数据缺失'): T {
+  if (value === undefined) throw new Error(what);
+  return value;
+}
+
 describe('research-report-logic（RS-16 研究记录里的报告与附件）', () => {
   it('列表行带上传人、上传时间与可预览的附件，名称为空时回落到类型名', () => {
     const [row] = researchReportRows([item]);
@@ -147,7 +152,7 @@ describe('research-report-logic（RS-16 研究记录里的报告与附件）', (
   });
 
   it('确认请求带映射、目标记录、记录版本与勾选的键；没有勾选返回 null', () => {
-    const mapping = mappingOptions(preview)[0]!;
+    const mapping = required(mappingOptions(preview)[0], '应有可确认的映射');
     const rows = mappingRows(preview, '5');
     expect(mappingConfirm(mapping, rows, ['f1', 'f2'])).toEqual({
       fieldKeys: ['f1', 'f2'],
@@ -160,10 +165,10 @@ describe('research-report-logic（RS-16 研究记录里的报告与附件）', (
 
   it('写入来源与取值的展示文本', () => {
     const [plain, extra, broken] = mappingRows(preview, '5');
-    expect(mappingSourceText(plain!.write)).toBe('报告指标 EF');
-    expect(mappingSourceText(extra!.write)).toBe('额外所见');
-    expect(mappingValueText(plain!.write.oldValue)).toBe('空');
-    expect(mappingValueText(broken!.write.oldValue)).toBe('1');
+    expect(mappingSourceText(required(plain).write)).toBe('报告指标 EF');
+    expect(mappingSourceText(required(extra).write)).toBe('额外所见');
+    expect(mappingValueText(required(plain).write.oldValue)).toBe('空');
+    expect(mappingValueText(required(broken).write.oldValue)).toBe('1');
     expect(mappingValueText({ a: 1 })).toBe('{"a":1}');
   });
 });

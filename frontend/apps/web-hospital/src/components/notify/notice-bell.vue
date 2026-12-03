@@ -1,10 +1,11 @@
 <script lang="ts" setup>
 import type { NoticeMessage } from '@crdp/api';
 
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Bell } from '@vben/icons';
+import { useUserStore } from '@vben/stores';
 
 import { colors, timings } from '@crdp/tokens';
 import { useIntervalFn } from '@vueuse/core';
@@ -46,6 +47,7 @@ defineOptions({ name: 'NoticeBell' });
 
 const router = useRouter();
 const { hasPermission } = usePermission();
+const users = useUserStore();
 
 const PAGE_SIZE = 20;
 
@@ -53,6 +55,22 @@ const open = ref(false);
 const loading = ref(false);
 const unread = ref(0);
 const messages = ref<NoticeMessage[]>([]);
+
+/**
+ * RS-16：研究通知的标题与摘要只以服务端当前返回为准，前端不缓存。权限版本变化（项目撤权、角色调整）后
+ * 清空铃铛列表与未读数再重新拉取，已撤权的通知标题不留在界面上。
+ */
+watch(
+  () =>
+    (users.userInfo as null | { permissionVersion?: number })
+      ?.permissionVersion,
+  () => {
+    messages.value = [];
+    unread.value = 0;
+    if (open.value) void loadMessages();
+    else void refreshUnread();
+  },
+);
 
 /** 颜色全部取自 tokens（不写魔法数）；stylelint 不认 v-bind()，走 CSS 变量注入。 */
 const cssVars = {

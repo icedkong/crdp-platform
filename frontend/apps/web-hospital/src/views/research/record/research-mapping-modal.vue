@@ -8,6 +8,8 @@
  */
 import type { ResearchMappingPreview } from '@crdp/api';
 
+import type { ResearchReportRow } from './research-report-logic';
+
 import { computed, ref, watch } from 'vue';
 
 import {
@@ -42,7 +44,6 @@ import {
   mappingSourceText,
   mappingValueText,
   researchReportError,
-  type ResearchReportRow,
 } from './research-report-logic';
 
 const props = defineProps<{

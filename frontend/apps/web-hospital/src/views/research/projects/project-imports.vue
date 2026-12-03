@@ -12,6 +12,8 @@ import type {
   ResearchProtocolPreview,
 } from '@crdp/api';
 
+import type { ResearchImportTarget } from '#/api/core/research-import';
+
 import { computed, ref, watch } from 'vue';
 
 import {
@@ -40,7 +42,6 @@ import {
   downloadResearchImportTemplate,
   fetchResearchImport,
   listResearchImports,
-  type ResearchImportTarget,
   retryResearchWorkbook,
   rollbackResearchImport,
   uploadResearchWorkbook,
