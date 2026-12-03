@@ -131,7 +131,7 @@ const previousRecord = computed<null | PreviousRecord>(() => {
 const rendererSchema = computed(() =>
   detail.value
     ? { ...detail.value.schema, compareRules: compareRules.value }
-    : detail.value?.schema,
+    : undefined,
 );
 /** 对比口径文案：前次值只取同一研究的前次访视；没有前次记录即首次采集。 */
 const comparisonText = computed(() => {
@@ -582,7 +582,7 @@ onUnmounted(() => {
             :highlight-enabled="(compareRules?.length ?? 0) > 0"
             :mode="readonly || busy ? 'readonly' : 'edit'"
             :previous="previousRecord"
-            :schema="rendererSchema"
+            :schema="rendererSchema!"
             :show-errors="showErrors"
             @field-blur="autosave.noteBlur()"
           />

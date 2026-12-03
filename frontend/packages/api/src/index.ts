@@ -545,6 +545,7 @@ export {
   latestFollowupText,
   nextVisitText,
   pendingScanText,
+  researchLineText,
   statusSourceText,
   TIMELINE_PLANNED_TEXT,
   timelineEntryLabel,

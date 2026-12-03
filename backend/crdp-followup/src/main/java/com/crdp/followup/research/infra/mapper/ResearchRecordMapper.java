@@ -48,6 +48,19 @@ public interface ResearchRecordMapper {
             Long recordId,
             String nodeName) {}
 
+    /** 患者概览的「最近研究活动」：访视日期与节点名。 */
+    record Activity(LocalDate visitDate, String nodeName) {}
+
+    @Select(
+            """
+            SELECT r.visit_date AS visitDate,(SELECT n.name FROM fu_plan_node n WHERE n.id=r.research_node_id) AS nodeName
+            FROM fu_record r JOIN rs_enrollment e ON e.id=r.research_enrollment_id
+            JOIN rs_project_member m ON m.project_id=e.project_id AND m.user_id=#{actor}
+            WHERE e.patient_id=#{patient} AND r.status='SUBMITTED' AND r.deleted=0
+            ORDER BY r.visit_date DESC,r.id DESC LIMIT 1
+            """)
+    Activity latestActivity(long patient, long actor);
+
     record PlanNode(
             long planEnrollmentId,
             long planId,

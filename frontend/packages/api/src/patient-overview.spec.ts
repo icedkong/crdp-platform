@@ -18,6 +18,7 @@ import {
   latestFollowupText,
   nextVisitText,
   pendingScanText,
+  researchLineText,
   statusSourceText,
   timelineEntryLabel,
   timelineProgressText,
@@ -298,5 +299,54 @@ describe('timelineProgressText（A-FU-023 完成进度 x/y）', () => {
         kind: 'PLANNED',
       } as PatientTimelineEntry),
     ).toBe('');
+  });
+});
+
+describe('researchLineText（RS-REQ-02 项目标签与最近研究活动）', () => {
+  it('获授权的项目逐个列出，并带最近研究活动', () => {
+    expect(
+      researchLineText({
+        research: {
+          latest: { nodeName: '1 年随访（示例）', visitDate: '2026-11-20' },
+          projects: [
+            {
+              projectId: '21',
+              projectName: '课题甲（示例）',
+              status: 'ACTIVE',
+            },
+            {
+              projectId: '22',
+              projectName: '课题乙（示例）',
+              status: 'EXITED',
+            },
+          ],
+        },
+      } as PatientOverview),
+    ).toBe(
+      '参与研究：课题甲（示例）（在组）、课题乙（示例）（已退出） · 最近研究活动 1 年随访（示例） 2026-11-20',
+    );
+  });
+
+  it('没有获授权的项目、或还没有已提交的研究记录时不提示未授权项目', () => {
+    expect(researchLineText({} as PatientOverview)).toBe('');
+    expect(
+      researchLineText({
+        research: { latest: null, projects: [] },
+      } as PatientOverview),
+    ).toBe('');
+    expect(
+      researchLineText({
+        research: {
+          latest: null,
+          projects: [
+            {
+              projectId: '21',
+              projectName: '课题甲（示例）',
+              status: 'ACTIVE',
+            },
+          ],
+        },
+      } as PatientOverview),
+    ).toBe('参与研究：课题甲（示例）（在组）');
   });
 });

@@ -7,6 +7,7 @@ import com.crdp.followup.implant.infra.mapper.ImplantMapper.ImplantRow;
 import com.crdp.followup.patient.infra.mapper.PatientOverviewMapper;
 import com.crdp.followup.plan.domain.EriEval;
 import com.crdp.followup.record.infra.mapper.FollowupRecordMapper;
+import com.crdp.followup.research.app.ResearchPatientOverviewService;
 import com.crdp.followup.task.infra.mapper.FollowupTaskQueryMapper;
 import com.crdp.framework.crypto.CryptoService;
 import com.crdp.framework.fieldpolicy.SensitiveValueMasker;
@@ -102,6 +103,7 @@ public class PatientOverviewService {
     private final ImplantGateway implantGateway;
     private final ImplantDictPort implantDicts;
     private final DashboardFeatureMapper features;
+    private final ResearchPatientOverviewService research;
 
     public PatientOverviewService(
             PatientOverviewGateway gateway,
@@ -113,7 +115,8 @@ public class PatientOverviewService {
             PatientOverviewMapper overviewMapper,
             ImplantGateway implantGateway,
             ImplantDictPort implantDicts,
-            DashboardFeatureMapper features) {
+            DashboardFeatureMapper features,
+            ResearchPatientOverviewService research) {
         this.gateway = gateway;
         this.statusGateway = statusGateway;
         this.taskQueryMapper = taskQueryMapper;
@@ -124,6 +127,7 @@ public class PatientOverviewService {
         this.implantGateway = implantGateway;
         this.implantDicts = implantDicts;
         this.features = features;
+        this.research = research;
     }
 
     // ---------------------------------------------------------------- DTO
@@ -179,7 +183,8 @@ public class PatientOverviewService {
             LatestFollowupView latestFollowup,
             DeviceView device,
             Integer pendingScanCount,
-            List<String> actions) {}
+            List<String> actions,
+            ResearchPatientOverviewService.Overview research) {}
 
     /**
      * 时间轴节点（按时间顺序，旧 → 新）。
@@ -593,7 +598,9 @@ public class PatientOverviewService {
                 latestFollowupOf(row),
                 deviceOf(row.id()),
                 pendingScanCountOf(row.id()),
-                actionsOf(row.status(), terminated));
+                actionsOf(row.status(), terminated),
+                // RS-REQ-02：项目标签与最近研究活动只从获授权入组计算，无授权时为空
+                research.overview(row.id()));
     }
 
     // ---------------------------------------------------------------- C 器械卡片与待录入扫描件数（E21-T22 /

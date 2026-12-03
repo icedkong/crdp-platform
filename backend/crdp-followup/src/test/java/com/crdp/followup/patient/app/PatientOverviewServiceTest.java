@@ -19,6 +19,7 @@ import com.crdp.followup.implant.infra.mapper.ImplantMapper.ImplantRow;
 import com.crdp.followup.patient.infra.mapper.PatientOverviewMapper;
 import com.crdp.followup.patient.infra.mapper.PatientStatusHistoryMapper;
 import com.crdp.followup.record.infra.mapper.FollowupRecordMapper;
+import com.crdp.followup.research.app.ResearchPatientOverviewService;
 import com.crdp.followup.support.ViewStubGuard;
 import com.crdp.followup.task.infra.mapper.FollowupTaskQueryMapper;
 import com.crdp.framework.crypto.CryptoService;
@@ -62,6 +63,8 @@ class PatientOverviewServiceTest {
     private final ImplantGateway implantGateway = mock(ImplantGateway.class);
     private final ImplantDictPort implantDicts = mock(ImplantDictPort.class);
     private final DashboardFeatureMapper features = mock(DashboardFeatureMapper.class);
+    private final ResearchPatientOverviewService research =
+            mock(ResearchPatientOverviewService.class);
 
     private final PatientOverviewService service =
             new PatientOverviewService(
@@ -74,7 +77,8 @@ class PatientOverviewServiceTest {
                     overviewMapper,
                     implantGateway,
                     implantDicts,
-                    features);
+                    features,
+                    research);
 
     @BeforeEach
     void login() {
@@ -732,7 +736,8 @@ class PatientOverviewServiceTest {
                 overviewMapper,
                 implantGateway,
                 implantDicts,
-                features);
+                features,
+                research);
     }
 
     @Test

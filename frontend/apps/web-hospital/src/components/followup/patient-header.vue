@@ -12,6 +12,7 @@ import {
   nextVisitText,
   PATIENT_STATUS_TEXT,
   pendingScanText,
+  researchLineText,
 } from '@crdp/api';
 import { StatusTag } from '@crdp/status-tag';
 import { Button, Drawer } from 'ant-design-vue';
@@ -99,6 +100,9 @@ const deviceLine = computed(() => deviceText(props.overview));
 
 /** 器械行 ERI 段（eri_cycle 关闭时 eri 为 null → 空串，段隐藏、器械行照常）。 */
 const deviceEri = computed(() => deviceEriText(props.overview));
+
+/** RS-REQ-02：项目标签与最近研究活动只从获授权入组计算；无授权时为空，整行不显示。 */
+const researchLine = computed(() => researchLineText(props.overview));
 
 /**
  * E24-T04 手机操作抽屉按钮列表：与桌面行内按钮同一组、同一显隐口径
@@ -197,6 +201,14 @@ function runAction(event: HeaderAction) {
       <span>{{ deviceLine }}</span>
       <!-- eri_cycle 关闭时后端不下发 eri，段隐藏（components.md §4） -->
       <span v-if="deviceEri" class="meta">{{ deviceEri }}</span>
+    </div>
+    <!-- RS-REQ-02：研究行只对获授权用户出现（后端按获授权入组计算，无授权时为空） -->
+    <div
+      v-if="(!isMobile || detailsOpen) && researchLine"
+      class="line"
+      data-testid="patient-research-line"
+    >
+      <span>{{ researchLine }}</span>
     </div>
     <!-- E24-T04：桌面行内操作；手机收进「操作」底部抽屉（下方 Drawer） -->
     <div v-if="!isMobile" class="line actions">

@@ -1705,6 +1705,45 @@ class PlatformTenantModuleMySqlIT {
                     assertTrue(detail.get("projectName") instanceof String);
                     assertEquals("首次采集（示例）", ((Map<?, ?>) detail.get("record")).get("nodeName"));
 
+                    // RS-REQ-02：患者概览的项目标签与最近研究活动只从获授权入组计算——项目成员看得到；
+                    // 有患者范围但不是成员的医生看不到（不能从摘要或数量推断参与），时间轴也不含研究记录
+                    String patientPath =
+                            "/api/hospital/followup/patients/" + f.patient;
+                    String summaryPath = patientPath + "/summary";
+                    Map<?, ?> memberResearch =
+                            (Map<?, ?>)
+                                    data(request(HttpMethod.GET, summaryPath, token, null))
+                                            .get("research");
+                    assertTrue(
+                            ((List<?>) memberResearch.get("projects"))
+                                    .stream()
+                                    .map(x -> (Map<?, ?>) x)
+                                    .anyMatch(
+                                            x -> f.projectId.equals(String.valueOf(x.get("projectId")))),
+                            "项目成员的概览带该患者的项目标签");
+                    assertEquals(
+                            day,
+                            String.valueOf(((Map<?, ?>) memberResearch.get("latest")).get("visitDate")));
+                    Map<?, ?> outsiderResearch =
+                            (Map<?, ?>)
+                                    data(request(HttpMethod.GET, summaryPath, f.doctor, null))
+                                            .get("research");
+                    assertEquals(0, ((List<?>) outsiderResearch.get("projects")).size());
+                    assertEquals(null, outsiderResearch.get("latest"));
+                    assertTrue(
+                            ((List<?>)
+                                            data(request(
+                                                            HttpMethod.GET,
+                                                            patientPath + "/followup-timeline",
+                                                            f.doctor,
+                                                            null))
+                                                    .get("items"))
+                                    .stream()
+                                    .map(x -> (Map<?, ?>) x)
+                                    .noneMatch(
+                                            x -> recordId.equals(String.valueOf(x.get("recordId")))),
+                            "普通时间轴不出现研究记录");
+
                     assertEquals(
                             "COMPLETED",
                             ((List<?>)
