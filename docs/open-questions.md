@@ -259,3 +259,8 @@
 
 - OQ-160（待定论）：租户全量迁移不按租户裁剪，科研模块的 `rs_*` 表会随平台发版进入每个租户库，包括没有开通科研的医院 A、B、C（只有空表，接口不开放）。是否需要在各院的数据托管说明或等保资料里写明，以及首发版本是否接受。暂行做法：按 [ADR 0010](adr/0010-requirement-delivery-config-switch-extension.md) 执行，不裁剪迁移目录。
 - OQ-161（待人工）：研究基线编辑（`ResearchBaselineEdit`）与研究随访记录（`ResearchRecordForm`）两个页面已纳入响应式名单并实现，平板 / 手机真机走查（走查记录 W-4）尚未执行。暂行做法：由人在合并后、试点开放前走查；发现问题按设计规范 §12 修。
+
+## 2026-12-03 功能开关的平台管理（RS-27）
+
+- OQ-162（待定论）：功能开关之间的依赖关系，文档只写明 `eri_cycle` 依赖 `implant`（技术方案「首页卡片目录与按角色配置」：C 的接近 ERI 列表需要启用植入功能；患者总览同样先判 `implant`）。其余开关之间是否有依赖（如 `report_inbox` 与 `report`、`backfill_task_link` 与 `scan_progress`）没有文档依据，运行时也没有联动校验。暂行做法：平台登记（`FeatureCatalog`）只声明 `eri_cycle → implant`，平台端按登记做开通 / 关闭的前置校验（pages.md §11.1）；发现实际存在的依赖时补登记并同步文档。
+- OQ-163（待定论）：「租户详情 · 功能开关」页签与读接口都要求 `platform:tenant:edit`（沿用 `docs/api/platform.md` 原占位行写的权限，与模块级配置一致），只有 `platform:tenant:view` 的只读账号看不到各院开关的当前值。是否放开为只读可见（读接口改 `platform:tenant:view`、写接口不变）由人决定；暂行做法：维持现状。

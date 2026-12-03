@@ -12,6 +12,7 @@ export * from './platform-account';
 export * from './resource-log';
 export * from './role';
 export * from './tenant';
+export * from './tenant-feature';
 export * from './tenant-module';
 export * from './tenant-view';
 export * from './user';

@@ -24,6 +24,7 @@ import {
   verifyTwoFactorApi,
 } from '#/api';
 import { $t } from '#/locales';
+import { reloadFeatureSwitches } from '#/reference/use-feature';
 import { refreshAccessRoutes } from '#/router/access';
 
 /** 登录动作的统一返回：完成登录、停在第 2 步等短信验证码，或强制改密。 */
@@ -127,6 +128,8 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const userInfo = await fetchUserInfo();
       accessStore.setAccessCodes(await getAccessCodesApi());
+      // RS-27：平台端变更该院功能开关时同样递增权限版本，随权限一起重新拉取开关（入口显隐跟上）
+      await reloadFeatureSwitches();
       const { accessibleMenus, accessibleRoutes } = await refreshAccessRoutes(
         router,
         userInfo.roles ?? [],

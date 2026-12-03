@@ -1077,6 +1077,43 @@ export interface TenantModulesView {
   tenantStatus: TenantStatus;
 }
 
+/** 租户详情 · 功能开关页签的行（RS-27，pages.md §11.1）：平台登记信息 + 该租户的取值与可切换性。 */
+export interface TenantFeatureSwitch {
+  /** 已开启且依赖它的开关（关闭本开关前须先关闭它们）。 */
+  blockedBy: string[];
+  defaultEnabled: boolean;
+  /** 依赖的开关全部已开启。 */
+  dependenciesMet: boolean;
+  /** 依赖的开关编码。 */
+  dependsOn: string[];
+  description: string;
+  /** 租户当前值（租户库里没有行 = 关闭）。 */
+  enabled: boolean;
+  featureCode: string;
+  /** 前端可切换：模块已开通，且开启时依赖已满足 / 关闭时没有依赖方。 */
+  modifiable: boolean;
+  moduleCode: string;
+  moduleName: string;
+  /** 所属模块在该租户已开通。 */
+  moduleOpen: boolean;
+  name: string;
+}
+
+export interface TenantFeaturesView {
+  code: string;
+  features: TenantFeatureSwitch[];
+  name: string;
+  tenantId: number;
+  tenantStatus: TenantStatus;
+}
+
+/** 开通 / 关闭一个功能开关的请求（RS-27）。 */
+export interface TenantFeatureSwitchRequest {
+  enabled: boolean;
+  /** 留痕用，可留空，≤200 字。 */
+  reason?: null | string;
+}
+
 /** 开通 / 关闭结果（PLT-MOD-004、005）。 */
 export interface TenantModuleChangeResult {
   migrationVersion: string;
