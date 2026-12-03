@@ -44,7 +44,7 @@
 | ┗ 计划详情（隐藏） | `/followup/plan/:planId` | `FollowupPlanDetail` | `followup/plan/detail` | 同上 | 否 | |
 | 报告单与资料 | `/followup/report` | `FollowupReport` | `followup/report/index` | 种子为 `followup:report:view`；规格无此码，查看归 `followup:scan:upload`（见 OQ-12） | **是**（上传与查看） | 种子已有，标题“报告单”→“报告单与资料” |
 | 统计 | `/followup/stats` | `FollowupStats` | `followup/stats/index` | `followup:dashboard:view`（推断，待确认） | 否 | 新增 |
-| 科研项目 | `/research/projects` | `ResearchProjects` | `research/projects/index` | `research:project:view` | 否 | 科研模块（V114）；页面规格见 [research-saas.md](../requirements/research-saas.md) |
+| 科研项目 | `/research/projects` | `ResearchProjects` | `research/projects/index` | `research:project:view` | 否 | 科研模块（V114）；页面规格见 [research-pages.md](research-pages.md)。项目页内按权限分段：成员、方案、研究待办、统计与导出（`research:stats:view`）、导入（`research:import:manage`，功能开关 `wide_import`），用 `project` / `section` 查询参数直达 |
 | ┗ 研究基线（隐藏菜单） | `/research/patients/:id/enrollments/:enrollmentId/baseline` | `ResearchBaselineEdit` | `followup/patient/baseline-edit` | `research:baseline:view` | **是** | V118；直接复用 §4.3 基线编辑整页，新标签页；真机走查待补（device-matrix §3.6） |
 | ┗ 研究随访记录（隐藏菜单） | `/research/patients/:id/enrollments/:enrollmentId/records/:recordId` | `ResearchRecordForm` | `research/record/index` | `research:record:view`（查看）/ `research:record:edit`（录入） | **是** | V119、V123；独立页面 `research/record/record-editor.vue`，用同一个表单渲染器（`@crdp/form-engine`）和 §12 的平板 / 手机规则，新标签页；真机走查待补 |
 | 系统设置 | `/system` | `HospitalSystem` | `LAYOUT` | — | 否 | 种子标题“系统管理” |
@@ -628,6 +628,7 @@
 | 计划 | A-FU-001、002、008、011、016…019、021、022、026；A-PAT-016；C-FU-001…004、006、007、021 |
 | 系统设置 | A-FLD-*、A-WARD-*、A-NTF-*、C-FLD-*、C-WARD-*、C-NTF-*、PLT-ORG-*、PLT-CFG-002/004/006/007/008 |
 | 平台端 | PLT-TEN-*、PLT-MOD-*、PLT-PERM-*、PLT-SCOPE-*、PLT-ROLE-*、PLT-VIEW-*、PLT-AUD-*、PLT-CFG-* |
+| 科研项目与研究入组 | RS-REQ-01～09；PLT-MOD-004、PLT-PERM-008、PLT-SCOPE-004 |
 
 
 ### OQR-06 记录页指定排期状态补充
