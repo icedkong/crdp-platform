@@ -391,7 +391,8 @@ class PlanSwitchIT {
                 0, code(put("/api/hospital/followup/plans/device-mapping", admin, mappingBody())));
 
         long patientId =
-                registerPatient(admin, "07", "DDD", LocalDate.now().minusMonths(5).toString());
+                registerPatient(
+                        admin, "07", "DDD", implantDateWhenSixMonthWindowOpens().toString());
         long enrollmentId = enrollmentIdOf(patientId);
         long taskId = pendingTaskOf(enrollmentId);
         assertTrue(taskId > 0, "入组即建当期任务");
@@ -840,6 +841,21 @@ class PlanSwitchIT {
                 code(post("/api/hospital/followup/plans/" + planId + "/publish", token, Map.of())),
                 "发布失败");
         return planId;
+    }
+
+    /**
+     * 让 ERI 循环计划「术后 6 个月、提前 30 天开窗」节点在入组当天刚好开窗的植入日期。
+     *
+     * <p>原写法 {@code now().minusMonths(5)} 把目标日落在「今天 + 1 个月」，开窗日随之落在「今天 + 本月天数 − 30」：本月 30 天时当天开窗，31
+     * 天时（1、3、5、7、8、10、12 月）要到第二天才开窗， 「入组即建当期任务」的断言就会失败（2026-12-02 实测）。目标日超过今天 30
+     * 天时，把多出的天数从植入日期里扣掉，保证任何日期都是「窗口今天刚开」； 用例随后补录的记录（3 天前）仍在窗口之前，与原先通过时一致。
+     */
+    private static LocalDate implantDateWhenSixMonthWindowOpens() {
+        LocalDate today = LocalDate.now();
+        LocalDate implant = today.minusMonths(5);
+        long daysToPlanDate =
+                java.time.temporal.ChronoUnit.DAYS.between(today, implant.plusMonths(6));
+        return daysToPlanDate > 30 ? implant.minusDays(daysToPlanDate - 30) : implant;
     }
 
     /** 该入组 ERI 循环节点第 occurrence 次任务行（无则断言失败并返回 null）。 */

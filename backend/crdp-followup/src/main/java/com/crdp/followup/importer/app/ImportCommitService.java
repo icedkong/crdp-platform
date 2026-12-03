@@ -67,6 +67,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DeadlockLoserDataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -274,7 +275,7 @@ public class ImportCommitService {
     void prepare(long jobId, ConfirmOptions options) {
         try {
             transactions.executeWithoutResult(ignored -> prepareInTransaction(jobId, options));
-        } catch (DuplicateKeyException conflict) {
+        } catch (DuplicateKeyException | DeadlockLoserDataAccessException conflict) {
             // 活动槽竞争失败须回滚整个确认事务，不能覆盖选项 / 范围或留下切批结果。
             throw activeJobConflict();
         }
@@ -356,11 +357,15 @@ public class ImportCommitService {
             if (staging.casStatus(jobId, "PARTIAL_FAILED", "IMPORTING") == 0) {
                 throw new ApiException(409, 40901, "导入任务状态已变化，请刷新后重试");
             }
-        } catch (DuplicateKeyException conflict) {
+        } catch (DuplicateKeyException | DeadlockLoserDataAccessException conflict) {
             throw activeJobConflict();
         }
     }
 
+    /**
+     * 两个提交同时把各自作业置为 IMPORTING、争同一个活动槽唯一键时，InnoDB 可能把其中一方判为死锁并回滚， 而不是等对方提交后报重复键
+     * （ImportActiveSlotMySqlIT 的重试 / 确认竞争用例在 CI 上出现过）。两种结果对调用方是同一件事：这次提交没有生效，槽已被别人占用。
+     */
     private static ApiException activeJobConflict() {
         return new ApiException(409, 40901, "同一租户同一时间只允许一个导入作业，已有运行中的作业");
     }

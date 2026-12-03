@@ -220,10 +220,25 @@ class ContactLogIT {
 
         Map<?, ?> grant = data(get("/api/hospital/files/" + fileId + "/preview-url", admin));
         assertEquals("mp3", grant.get("format"));
+        // OQR-07：预览取流与普通医院业务一样要求登录。浏览器由 API 携带登录令牌取音频 Blob，
+        // 短时链接只做定位，不能匿名取流（FileServiceAcceptanceIT 同口径）
+        String previewUrl = (String) grant.get("url");
+        assertEquals(
+                401,
+                rest.getForEntity(previewUrl, byte[].class).getStatusCode().value(),
+                "预览短链不再匿名可达");
+        HttpHeaders previewHeaders = new HttpHeaders();
+        previewHeaders.setBearerAuth(admin);
         assertEquals(
                 200,
-                rest.getForEntity((String) grant.get("url"), byte[].class).getStatusCode().value(),
-                "公开取流口按短时链接回流（原生 audio 不带登录令牌）");
+                rest.exchange(
+                                previewUrl,
+                                HttpMethod.GET,
+                                new HttpEntity<>(previewHeaders),
+                                byte[].class)
+                        .getStatusCode()
+                        .value(),
+                "携带登录令牌按短时链接取回录音");
 
         // AMR 只保存与下载：挂上后 inlinePlayable=false
         long amrId = uploadAudio(admin, "IT-E15T04-通话录音（示例）.amr", amr());

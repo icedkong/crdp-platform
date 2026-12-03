@@ -537,6 +537,19 @@ class MenuSyncServiceTest {
                         "followup/report-inbox/index",
                         "followup:inbox:view",
                         35,
+                        "ENABLED"),
+                // OQR-04 更正敏感身份信息按钮（平台库 V113 同构）：患者档案（21）下的敏感按钮；
+                // 同样放在末尾，不打乱上面按位置索引取行的用例
+                manifestRow(
+                        9501L,
+                        21L,
+                        "BUTTON",
+                        "更正敏感身份信息",
+                        null,
+                        null,
+                        null,
+                        "followup:patient:correct",
+                        45,
                         "ENABLED"));
     }
 

@@ -63,6 +63,22 @@ class DeviceContextIT {
 
     @BeforeEach
     void cleanAndSeed() {
+        clean();
+        runInTenant(
+                "demoa",
+                () -> {
+                    jdbc.update(
+                            "UPDATE cfg_feature SET enabled = 1 WHERE feature_code = 'implant'");
+                    injectDeviceConditionFields();
+                });
+    }
+
+    /**
+     * 清掉本 IT 的全部痕迹：注入的两个条件字段、示例患者及其记录 / 器械、相关审计。清理与造数分开——原先 {@code @AfterAll} 复用 {@code
+     * cleanAndSeed()}，清完又把 f9d1 / f9d2 注回已发布的 A_ANNUAL_FU 快照，后面导出 demoa 配置的用例
+     * （ConfigTemplateRoundTripMySqlIT 等）就会因表单快照多出字段而判冲突（2026-12-02 全量运行实测）。
+     */
+    private void clean() {
         runInTenant(
                 "demoa",
                 () -> {
@@ -105,15 +121,12 @@ class DeviceContextIT {
                                     + " LIKE ?))",
                             LEGACY + "-%");
                     jdbc.update("DELETE FROM pt_patient WHERE legacy_no LIKE ?", LEGACY + "-%");
-                    jdbc.update(
-                            "UPDATE cfg_feature SET enabled = 1 WHERE feature_code = 'implant'");
-                    injectDeviceConditionFields();
                 });
     }
 
     @AfterAll
     void cleanUp() {
-        cleanAndSeed();
+        clean();
         runInTenant(
                 "demoa",
                 () ->
