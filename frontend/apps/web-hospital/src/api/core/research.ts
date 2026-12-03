@@ -186,6 +186,13 @@ export function listResearchWork(project: string, pageNo: number) {
   );
 }
 
+/** 研究任务定位（站内信 RESEARCH_TASK 落点，RS-12）：返回当前用户可访问的任务及其患者、入组；越项目、越患者范围或不存在均为 40400。 */
+export function locateResearchTask(task: string) {
+  return requestClient.get<ResearchWorkItem>(
+    apiPath(`/research/tasks/${encodeURIComponent(task)}`),
+  );
+}
+
 export function listResearchRecords(
   patient: string,
   enrollment: string,

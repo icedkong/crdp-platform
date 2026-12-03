@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   noticeJumpLocation,
   noticeTimeText,
+  researchTaskBlockReason,
   shouldMarkRead,
 } from './notice-bell-logic';
 
@@ -100,5 +101,38 @@ describe('e24-t07 铃铛落点路由判定：Array.prototype.at 缺失时正常'
         value: arrayAt,
       });
     }
+  });
+});
+
+/** RS-16：研究任务通知的落点——先定位再打开记录，打不开时只给提示、不带出研究信息。 */
+describe('研究任务通知落点（RS-16）', () => {
+  const formTask = { taskType: 'FORM' };
+
+  it('表单任务且有录入权限时可以打开', () => {
+    expect(researchTaskBlockReason(formTask, true)).toBe('');
+  });
+
+  it('定位失败（已撤权、越范围或不存在）时提示不存在', () => {
+    expect(researchTaskBlockReason(null, true)).toBe('任务不存在或无权访问');
+  });
+
+  it('只有查看权限时打不开记录', () => {
+    expect(researchTaskBlockReason(formTask, false)).toBe(
+      '没有研究记录的录入权限，无法打开',
+    );
+  });
+
+  it('提醒任务没有可打开的记录', () => {
+    expect(researchTaskBlockReason({ taskType: 'REMINDER' }, true)).toBe(
+      '提醒任务没有可打开的记录',
+    );
+  });
+
+  it('研究任务通知不走普通任务落点（由组件先定位）', () => {
+    const researchMessage = {
+      ...TASK_MESSAGE,
+      target: { id: 4242, type: 'RESEARCH_TASK' },
+    } satisfies NoticeMessage;
+    expect(noticeJumpLocation(researchMessage, alwaysExists)).toBeNull();
   });
 });

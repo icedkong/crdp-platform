@@ -24,6 +24,26 @@ export function noticeJumpLocation(
   return location;
 }
 
+/**
+ * 研究任务通知（RESEARCH_TASK）打不开记录时的提示；能打开返回空串（RS-16）。
+ * 打开记录走录入接口：没有录入权限打不开；提醒节点没有表单，也没有可打开的记录。
+ */
+export function researchTaskBlockReason(
+  task: null | { taskType: string },
+  canEdit: boolean,
+): string {
+  if (!task) {
+    return '任务不存在或无权访问';
+  }
+  if (!canEdit) {
+    return '没有研究记录的录入权限，无法打开';
+  }
+  if (task.taskType !== 'FORM') {
+    return '提醒任务没有可打开的记录';
+  }
+  return '';
+}
+
 /** 未读消息点击时先标已读（已读 / 他人消息不重复提交）。 */
 export function shouldMarkRead(message: NoticeMessage): boolean {
   return !message.read;

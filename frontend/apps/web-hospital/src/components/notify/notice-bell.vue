@@ -24,10 +24,14 @@ import {
   markAllNoticeMessagesRead,
   markNoticeMessageRead,
 } from '#/api/core';
+import { locateResearchTask, openResearchTask } from '#/api/core/research';
+import { usePermission } from '#/reference/use-permission';
 
+import { researchRecordRoute } from '../research/participation/logic';
 import {
   noticeJumpLocation,
   noticeTimeText,
+  researchTaskBlockReason,
   routeMatchIsRegistered,
   shouldMarkRead,
 } from './notice-bell-logic';
@@ -41,6 +45,7 @@ import {
 defineOptions({ name: 'NoticeBell' });
 
 const router = useRouter();
+const { hasPermission } = usePermission();
 
 const PAGE_SIZE = 20;
 
@@ -102,6 +107,10 @@ async function onClickMessage(item: NoticeMessage) {
       message.error('操作失败，请稍后重试');
     }
   }
+  if (item.target?.type === 'RESEARCH_TASK') {
+    await jumpResearchTask(item.target.id);
+    return;
+  }
   const location = noticeJumpLocation(item, routeExists);
   if (location) {
     router.push(location);
@@ -109,6 +118,43 @@ async function onClickMessage(item: NoticeMessage) {
   }
   if (item.target) {
     message.info('该消息对应的页面尚未开放');
+  }
+}
+
+/**
+ * 研究任务通知（RS-12 / RS-16）：先定位任务（越项目、越范围或已撤权时 40400），再打开该次入组的研究记录。
+ * 整页表单在新标签打开；定位失败时只提示，不带出项目、患者或节点。
+ */
+async function jumpResearchTask(taskId: number) {
+  let task: Awaited<ReturnType<typeof locateResearchTask>> | null = null;
+  try {
+    task = await locateResearchTask(String(taskId));
+  } catch {
+    // 40400 或请求失败：按不存在处理
+  }
+  const reason = researchTaskBlockReason(
+    task,
+    hasPermission('research:record:edit'),
+  );
+  if (!task || reason) {
+    message.info(reason);
+    return;
+  }
+  try {
+    const record = await openResearchTask(
+      task.patientId,
+      task.enrollmentId,
+      task.taskId,
+    );
+    window.open(
+      router.resolve(
+        researchRecordRoute(task.patientId, task.enrollmentId, record.id),
+      ).href,
+      '_blank',
+      'noopener',
+    );
+  } catch {
+    message.error('研究记录打开失败，请稍后重试');
   }
 }
 
