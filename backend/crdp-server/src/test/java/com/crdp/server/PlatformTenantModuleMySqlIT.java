@@ -39,8 +39,11 @@ import org.springframework.test.context.ActiveProfiles;
  *   <li>模块级配置：默认取模块定义、租户覆盖、未知配置项 40001、未开通 40901；
  *   <li>开通记录（PLT-MOD-009）与权限控制（无 platform:tenant:module:open 40300）；
  *   <li>新建向导带 modules：base + followup 落 OPEN、配置初始化、菜单可见。
- *   <li>科研模块（F2 拆分后的 16 个按序场景，见「科研场景链」）：开通与建项、成员授权、方案版本、入组、基线、排期与范围、通知、记录、联系、导入（在普通导入开关 wide_import
- *       关闭的情况下跑通，RS-16a）、对比、统计与导出（敏感权限，须平台放开）、报告、方案基线用途校验、移除成员、关闭影响评估带在组人数（RS-16a）。
+ *   <li>科研模块（F2 拆分后的 19 个按序场景，见「科研场景链」；验收场景与用例的对应见
+ *       docs/testing/research-pilot-matrix.md）：开通与建项、成员授权、方案版本、入组、基线、排期与范围、通知、记录、联系、导入（在普通导入开关
+ *       wide_import
+ *       关闭的情况下跑通，RS-16a）、对比、统计与导出（敏感权限，须平台放开）、不同方案排期与普通批量入口看不到研究数据（RS-17）、跨租户不混读（RS-17）、报告、方案基线用途校验、移除成员、关闭影响评估带在组人数（RS-16a）、关闭模块后
+ *       40301（RS-17）。
  * </ol>
  *
  * <p>门控 CRDP_IT_MYSQL_PORT（docker compose 的 MySQL 与 Redis），自建自清（恢复模块状态、删除本 IT 的 开通记录 / 审计 /
@@ -646,14 +649,16 @@ class PlatformTenantModuleMySqlIT {
 
     // ---------------------------------------------------------------- 科研场景链（F2）
     //
-    // 原先是一条约 2100 行的用例，把下面 15 个场景层层嵌套在一个方法里。拆分后各场景按 @Order 顺序执行、在两个
-    // 演示租户上各跑一遍，共用 ResearchFlow 里保存的前置状态：前一个场景写入，后一个场景读取。执行顺序与原先一致
-    // （方案场景尾部的基线校验排在入组 → 报告之后），断言原样保留。
+    // 原先是一条约 2100 行的用例，把当时的 15 个场景层层嵌套在一个方法里；RS-16a、RS-17 追加了 4 个（16、12b、12c、16b）。
+    // 拆分后各场景按 @Order 顺序执行、在两个演示租户上各跑一遍，共用 ResearchFlow 里保存的前置状态：前一个场景写入，
+    // 后一个场景读取。原有场景的先后不变（方案场景尾部的基线校验排在入组 → 报告之后），断言原样保留；追加的场景
+    // 按各自用到的夹具插在中间（12b、12c 用入组层的夹具，排在清掉它的 13、14 之前；16b 关闭模块，排最后）。
     //
     // 每一层的清理仍在原先 finally 的位置：场景 12 之后收回放开的导出权限、场景 13 之后清入组数据、场景 14 之后
     // 清方案夹具、场景 15 之后清菜单授权，所以后面的场景看到的状态与原先相同（例如场景 15 里管理员按项目编码
-    // 搜索只会命中项目 A——项目 B 的编码也含这个关键字，但它已经删掉了）。中途失败没执行到的清理、关闭模块和
-    // 删项目由 cleanResearchData 兜底：清理都按主键删除，重复执行没有副作用。
+    // 搜索只会命中项目 A——项目 B 的编码也含这个关键字，但它已经删掉了）。追加的场景各自在 finally 里清掉自己的
+    // 夹具（第二名患者、两份计划与方案、临时改的项目名）。中途失败没执行到的清理、关闭模块和删项目由
+    // cleanResearchData 兜底：清理都按主键删除，重复执行没有副作用。
 
     /** 科研场景链的前置状态（每个演示租户一份），字段按产出它的场景分组。 */
     private static final class ResearchFlow {
@@ -1890,7 +1895,7 @@ class PlatformTenantModuleMySqlIT {
 
     /** 场景 13：研究报告与附件按研究隔离，上传、归档、映射、下载都校验授权；入组这一层到此结束。 */
     @Test
-    @Order(22)
+    @Order(24)
     void research13_reports() {
         forEachFlow(
                 "场景 13 研究报告",
@@ -1912,7 +1917,7 @@ class PlatformTenantModuleMySqlIT {
 
     /** 场景 14：已存在但用途不同的表单、未发布的版本都不能作为方案基线（原方案场景的尾部）；方案这一层到此结束。 */
     @Test
-    @Order(23)
+    @Order(25)
     void research14_protocolBaselineGuard() {
         forEachFlow(
                 "场景 14 方案基线用途校验",
@@ -1950,9 +1955,518 @@ class PlatformTenantModuleMySqlIT {
                 });
     }
 
+    /**
+     * 场景 12b（RS-17，验收「不同方案」）：A 按年度随访、B 按术后 30 / 90 天排期，采集题目不同。
+     * 用第二名患者检查计划日期、表单版本与落库的研究入组；起算日设在一年多以前，入组前已结束窗口的次数按补录建任务，结果不依赖调度作业的执行时机。
+     * 顺带固化并发提交只落一次（验收「再入组与并发」）与普通批量入口看不到研究数据（RS-16 入口核对时只靠 legacy 视图结构保证的两处之一）。 须在方案 13
+     * 之前执行：那一场景结束时清掉入组层的夹具（第一名患者、第二研究）；方案 14 结束时清掉方案夹具的表单。
+     */
+    @Test
+    @Order(22)
+    void research12b_differentPlansAreScheduledIndependently() {
+        forEachFlow(
+                "场景 12b 不同方案排期",
+                f -> {
+                    String prefix = f.prefix;
+                    String code = researchProjectCode;
+                    String admin = f.admin;
+                    String fixture = f.fixture;
+                    String projects = "/api/hospital/research/projects";
+                    List<Long> plans = new java.util.ArrayList<>();
+                    long patient = 0;
+                    try {
+                        long yearly =
+                                insertResearchPlan(
+                                        prefix,
+                                        "RS17-Y-" + code,
+                                        "年度随访（示例）",
+                                        List.of(new PlanOffset(1, "YEAR")));
+                        long postOp =
+                                insertResearchPlan(
+                                        prefix,
+                                        "RS17-D-" + code,
+                                        "术后随访（示例）",
+                                        List.of(
+                                                new PlanOffset(30, "DAY"),
+                                                new PlanOffset(90, "DAY")));
+                        plans.add(yearly);
+                        plans.add(postOp);
+                        List<String> yearlyNodes = planNodes(prefix, yearly);
+                        List<String> postOpNodes = planNodes(prefix, postOp);
+
+                        // A：年度随访，采集第 2 版表单（字段 f902）；B：术后 30 天采程控表单、90 天采第 1 版表单（字段 f901）
+                        String aPath = projects + "/" + f.projectId;
+                        String bPath = projects + "/" + f.projectB;
+                        var yearlyProtocol =
+                                post(
+                                        Map.of(
+                                                "planId",
+                                                String.valueOf(yearly),
+                                                "baseline",
+                                                Map.of("formCode", "A_BASELINE", "formVersion", 1),
+                                                "nodes",
+                                                List.of(binding(yearlyNodes.get(0), fixture, 2)),
+                                                "baseVersion",
+                                                0),
+                                        aPath + "/protocols",
+                                        f.doctor);
+                        assertEquals(0, code(yearlyProtocol), yearlyProtocol.toString());
+                        assertEquals(
+                                0,
+                                code(
+                                        post(
+                                                Map.of("baseVersion", 1),
+                                                aPath
+                                                        + "/protocols/"
+                                                        + data(yearlyProtocol).get("id")
+                                                        + "/publish",
+                                                f.doctor)));
+                        var postOpProtocol =
+                                post(
+                                        Map.of(
+                                                "planId",
+                                                String.valueOf(postOp),
+                                                "baseline",
+                                                Map.of("formCode", "A_BASELINE", "formVersion", 1),
+                                                "nodes",
+                                                List.of(
+                                                        binding(
+                                                                postOpNodes.get(0),
+                                                                "C_PROGRAM_FU",
+                                                                1),
+                                                        binding(postOpNodes.get(1), fixture, 1)),
+                                                "baseVersion",
+                                                0),
+                                        bPath + "/protocols",
+                                        admin);
+                        assertEquals(0, code(postOpProtocol), postOpProtocol.toString());
+                        assertEquals(
+                                0,
+                                code(
+                                        post(
+                                                Map.of("baseVersion", 1),
+                                                bPath
+                                                        + "/protocols/"
+                                                        + data(postOpProtocol).get("id")
+                                                        + "/publish",
+                                                admin)));
+
+                        // 第二名患者：手术日（起算日）= 今天 − 400 天，三个节点在入组前都已过窗口
+                        String marker = "RS17-" + code;
+                        var cipher =
+                                com.crdp.framework.tenant.TenantContext.callAsTenant(
+                                        f.tenantId,
+                                        f.tenant,
+                                        () ->
+                                                List.of(
+                                                        crypto.encrypt(
+                                                                "pt-patient-mrn", "不同方案病案（示例）"),
+                                                        crypto.encrypt(
+                                                                "pt-patient-name", "不同方案患者（示例）")));
+                        root.update(
+                                "INSERT INTO "
+                                        + prefix
+                                        + "pt_patient(mrn_cipher,mrn_blind,name_cipher,name_blind,gender,ward_id,surgery_date)"
+                                        + " VALUES(?,?,?,?,'F',1,?)",
+                                cipher.get(0),
+                                marker,
+                                cipher.get(1),
+                                marker,
+                                java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+                                        .minusDays(400));
+                        patient =
+                                root.queryForObject(
+                                        "SELECT id FROM " + prefix + "pt_patient WHERE mrn_blind=?",
+                                        Long.class,
+                                        marker);
+                        var enrolledA =
+                                post(
+                                        Map.of(
+                                                "protocolId",
+                                                data(yearlyProtocol).get("id"),
+                                                "patientId",
+                                                patient),
+                                        aPath + "/enrollments",
+                                        admin);
+                        assertEquals(0, code(enrolledA), enrolledA.toString());
+                        var enrolledB =
+                                post(
+                                        Map.of(
+                                                "protocolId",
+                                                data(postOpProtocol).get("id"),
+                                                "patientId",
+                                                patient),
+                                        bPath + "/enrollments",
+                                        admin);
+                        assertEquals(0, code(enrolledB), enrolledB.toString());
+
+                        // 计划日期各按各的计划；表单版本取方案绑定的版本；窗口在入组前已结束，建为补录任务
+                        java.time.LocalDate surgery =
+                                java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+                                        .minusDays(400);
+                        List<Map<String, Object>> tasks =
+                                root.queryForList(
+                                        "SELECT t.id,t.research_project_id AS projectId,t.research_enrollment_id AS enrollmentId,"
+                                                + "DATE(t.plan_date) AS planDate,t.form_code AS formCode,"
+                                                + "t.form_version AS formVersion,t.create_type AS createType,"
+                                                + "t.node_id AS nodeId,t.assignee_id AS assigneeId FROM "
+                                                + prefix
+                                                + "fu_task t WHERE t.patient_id=? ORDER BY t.plan_date,t.id",
+                                        patient);
+                        assertEquals(
+                                List.of(
+                                        List.of(
+                                                f.projectB,
+                                                surgery.plusDays(30).toString(),
+                                                "C_PROGRAM_FU",
+                                                "1",
+                                                "BACKFILL"),
+                                        List.of(
+                                                f.projectB,
+                                                surgery.plusDays(90).toString(),
+                                                fixture,
+                                                "1",
+                                                "BACKFILL"),
+                                        List.of(
+                                                f.projectId,
+                                                surgery.plusYears(1).toString(),
+                                                fixture,
+                                                "2",
+                                                "BACKFILL")),
+                                tasks.stream()
+                                        .map(
+                                                row ->
+                                                        List.of(
+                                                                String.valueOf(
+                                                                        row.get("projectId")),
+                                                                String.valueOf(row.get("planDate")),
+                                                                String.valueOf(row.get("formCode")),
+                                                                String.valueOf(
+                                                                        row.get("formVersion")),
+                                                                String.valueOf(
+                                                                        row.get("createType"))))
+                                        .toList(),
+                                "两个研究各按自己的计划排期");
+                        String enrollmentA = String.valueOf(data(enrolledA).get("id"));
+                        String enrollmentB = String.valueOf(data(enrolledB).get("id"));
+                        assertEquals(
+                                List.of(enrollmentB, enrollmentB, enrollmentA),
+                                tasks.stream()
+                                        .map(row -> String.valueOf(row.get("enrollmentId")))
+                                        .toList(),
+                                "任务落在各自的研究入组上");
+                        assertEquals(
+                                2,
+                                root.queryForObject(
+                                        "SELECT COUNT(*) FROM "
+                                                + prefix
+                                                + "rs_enrollment WHERE patient_id=? AND status='ACTIVE'",
+                                        Integer.class,
+                                        patient));
+                        for (String view : List.of("fu_legacy_task", "fu_legacy_enrollment")) {
+                            assertEquals(
+                                    0,
+                                    root.queryForObject(
+                                            "SELECT COUNT(*) FROM "
+                                                    + prefix
+                                                    + view
+                                                    + " WHERE patient_id=?",
+                                            Integer.class,
+                                            patient),
+                                    view + " 不含研究数据");
+                        }
+
+                        // 普通批量入口看不到研究数据：研究任务按不存在跳过且不被改派；研究入组不算普通计划的「已在组」
+                        long researchTask = ((Number) tasks.get(0).get("id")).longValue();
+                        long nurse =
+                                root.queryForObject(
+                                        "SELECT id FROM "
+                                                + prefix
+                                                + "sys_user WHERE username='nurse.demo'",
+                                        Long.class);
+                        var assign =
+                                post(
+                                        Map.of(
+                                                "taskIds",
+                                                List.of(researchTask),
+                                                "assigneeId",
+                                                nurse,
+                                                "reason",
+                                                "批量改派用例（示例）"),
+                                        "/api/hospital/followup/tasks/batch-assign",
+                                        admin);
+                        assertEquals(0, code(assign), assign.toString());
+                        Map<?, ?> assignItem =
+                                (Map<?, ?>) ((List<?>) data(assign).get("items")).get(0);
+                        assertEquals("SKIP", assignItem.get("outcome"));
+                        assertEquals("TASK_NOT_FOUND", assignItem.get("reason"));
+                        assertEquals(0, data(assign).get("succeeded"));
+                        assertEquals(
+                                tasks.get(0).get("assigneeId"),
+                                root.queryForObject(
+                                        "SELECT assignee_id FROM " + prefix + "fu_task WHERE id=?",
+                                        Long.class,
+                                        researchTask),
+                                "研究任务的负责人不变");
+                        var preview =
+                                post(
+                                        Map.of("patientIds", List.of(patient)),
+                                        "/api/hospital/followup/plans/"
+                                                + yearly
+                                                + "/enrollments/batch-preview",
+                                        admin);
+                        assertEquals(0, code(preview), preview.toString());
+                        Map<?, ?> previewItem =
+                                (Map<?, ?>) ((List<?>) data(preview).get("items")).get(0);
+                        assertEquals("ENROLL", previewItem.get("outcome"), "研究入组不算普通计划在组");
+
+                        // 并发提交（验收「再入组与并发」）：同一条补录记录被两个请求同时提交，只落一次
+                        long yearlyTask = ((Number) tasks.get(2).get("id")).longValue();
+                        String yearlyEnrollment =
+                                "/api/hospital/research/patients/"
+                                        + patient
+                                        + "/enrollments/"
+                                        + enrollmentA;
+                        var created =
+                                post(
+                                        Map.of(
+                                                "nodeId",
+                                                tasks.get(2).get("nodeId"),
+                                                "visitDate",
+                                                surgery.plusYears(1).toString(),
+                                                "taskId",
+                                                yearlyTask),
+                                        yearlyEnrollment + "/records/backfill",
+                                        admin);
+                        assertEquals(0, code(created), created.toString());
+                        String concurrentRecord =
+                                yearlyEnrollment + "/records/" + data(created).get("id");
+                        Map<String, Object> answer =
+                                Map.of(
+                                        "baseVersion",
+                                        0,
+                                        "visitDate",
+                                        surgery.plusYears(1).toString(),
+                                        "data",
+                                        Map.of("f902", "并发提交用例（示例）"));
+                        var concurrent =
+                                java.util.concurrent.CompletableFuture.supplyAsync(
+                                        () -> post(answer, concurrentRecord + "/submit", admin));
+                        var direct = post(answer, concurrentRecord + "/submit", admin);
+                        var deferred = concurrent.join();
+                        for (var response : List.of(deferred, direct)) {
+                            assertTrue(
+                                    code(response) == 0 || code(response) == 40901,
+                                    "并发提交只能成功或按已提交拒绝：" + response);
+                            if (code(response) == 0) {
+                                assertEquals(
+                                        data(created).get("id"),
+                                        ((Map<?, ?>) data(response).get("record")).get("id"),
+                                        "重复提交返回同一条记录");
+                            }
+                        }
+                        assertTrue(code(deferred) == 0 || code(direct) == 0, "并发提交至少成功一次");
+                        assertEquals(
+                                List.of("SUBMITTED"),
+                                root.queryForList(
+                                        "SELECT status FROM "
+                                                + prefix
+                                                + "fu_record WHERE research_enrollment_id=? AND task_id=?",
+                                        String.class,
+                                        Long.parseLong(enrollmentA),
+                                        yearlyTask),
+                                "并发提交只落一条记录");
+                        assertEquals(
+                                1,
+                                root.queryForObject(
+                                        "SELECT COUNT(*) FROM "
+                                                + prefix
+                                                + "fe_field_history WHERE record_type='FU_RECORD' AND record_id=?",
+                                        Integer.class,
+                                        Long.parseLong(String.valueOf(data(created).get("id")))),
+                                "字段历史只记一次提交");
+                        assertEquals(
+                                "COMPLETED",
+                                root.queryForObject(
+                                        "SELECT status FROM " + prefix + "fu_task WHERE id=?",
+                                        String.class,
+                                        yearlyTask));
+                    } finally {
+                        if (patient > 0) {
+                            cleanSecondPatient(prefix, patient);
+                        }
+                        if (!plans.isEmpty()) {
+                            String ids =
+                                    plans.stream()
+                                            .map(String::valueOf)
+                                            .collect(java.util.stream.Collectors.joining(","));
+                            root.update(
+                                    "DELETE FROM "
+                                            + prefix
+                                            + "rs_protocol WHERE plan_id IN ("
+                                            + ids
+                                            + ")");
+                            root.update(
+                                    "DELETE FROM "
+                                            + prefix
+                                            + "fu_plan_node WHERE plan_id IN ("
+                                            + ids
+                                            + ")");
+                            root.update(
+                                    "DELETE FROM " + prefix + "fu_plan WHERE id IN (" + ids + ")");
+                        }
+                    }
+                });
+    }
+
+    /**
+     * 场景 12c（RS-17，验收「跨租户」）：两个演示租户的项目编码相同、建项顺序相同，项目、患者、入组的数字编号在各院一样。
+     * 给本院的两个项目名打上租户标记，再用本院会话按对方租户的编号去取：带名字的结果必须是本院的（带本院标记），列表的条数必须等于本院库里的条数， 本院没有这个编号的对象时
+     * 40400；按编码检索只出本院的项目。 须在方案 13 之前执行：那一场景结束时清掉入组层的夹具。
+     */
+    @Test
+    @Order(23)
+    void research12c_otherTenantsObjectsAreInvisible() {
+        forEachFlow(
+                "场景 12c 跨租户不混读",
+                f -> {
+                    ResearchFlow other =
+                            FLOWS.values().stream()
+                                    .filter(o -> o.tenantId != f.tenantId)
+                                    .findFirst()
+                                    .orElseThrow();
+                    // 对方租户的场景链中断时没有可比的对象编号，本租户无从核对
+                    if (other.brokenAt != null
+                            || other.patient <= 0
+                            || other.projectB == null
+                            || other.a1 == null) {
+                        return;
+                    }
+                    String admin = f.admin;
+                    String projects = "/api/hospital/research/projects";
+                    String nameA = "科研项目 A·" + f.tenant + "（示例）";
+                    String nameB = "科研项目 B·" + f.tenant + "（示例）";
+                    String nameBefore = ownProjectName(f, f.projectId);
+                    String nameBeforeB = ownProjectName(f, f.projectB);
+                    try {
+                        root.update(
+                                "UPDATE " + f.prefix + "rs_project SET name=? WHERE id=?",
+                                nameA,
+                                f.projectId);
+                        root.update(
+                                "UPDATE " + f.prefix + "rs_project SET name=? WHERE id=?",
+                                nameB,
+                                f.projectB);
+
+                        // 按对方租户的项目编号取详情、方案列表与成员：编号在本院对应哪个项目，取到的就是哪个
+                        for (String id : List.of(other.projectId, other.projectB)) {
+                            String expected = ownProjectName(f, id);
+                            var detail = request(HttpMethod.GET, projects + "/" + id, admin, null);
+                            if (expected == null) {
+                                assertEquals(40400, code(detail), "本院没有这个编号的项目：" + id);
+                                continue;
+                            }
+                            assertEquals(0, code(detail), detail.toString());
+                            assertEquals(expected, data(detail).get("name"), "取到的是本院的项目，不是对方的");
+                            for (List<String> listing :
+                                    List.of(
+                                            List.of("protocols", "rs_protocol WHERE project_id=?"),
+                                            List.of(
+                                                    "members",
+                                                    "rs_project_member WHERE project_id=?"))) {
+                                var page =
+                                        request(
+                                                HttpMethod.GET,
+                                                projects + "/" + id + "/" + listing.get(0),
+                                                admin,
+                                                null);
+                                assertTrue(code(page) == 0 || code(page) == 40400, page.toString());
+                                if (code(page) == 0) {
+                                    assertEquals(
+                                            root.queryForObject(
+                                                    "SELECT COUNT(*) FROM "
+                                                            + f.prefix
+                                                            + listing.get(1),
+                                                    Integer.class,
+                                                    Long.parseLong(id)),
+                                            data(page).get("total"),
+                                            listing.get(0) + " 列表是本院该项目的");
+                                }
+                            }
+                        }
+
+                        // 按对方租户的患者、入组编号取出组历史、任务与记录：取到的都是本院该患者、该入组的
+                        String scoped =
+                                "/api/hospital/research/patients/" + other.patient + "/enrollments";
+                        var history = request(HttpMethod.GET, scoped, admin, null);
+                        assertTrue(
+                                code(history) == 0 || code(history) == 40400, history.toString());
+                        if (code(history) == 0) {
+                            List<?> rows = pageItems(history);
+                            if (other.patient == f.patient) {
+                                assertTrue(!rows.isEmpty(), "本院这个编号的患者有研究入组，入组历史不应为空");
+                            }
+                            for (Object row : rows) {
+                                assertTrue(
+                                        carriesOwnMark(f, ((Map<?, ?>) row).get("projectName")),
+                                        "取到的入组挂在本院的项目上：" + row);
+                            }
+                        }
+                        String enrollment = scoped + "/" + other.a1;
+                        var tasks = request(HttpMethod.GET, enrollment + "/tasks", admin, null);
+                        if (code(tasks) == 0) {
+                            assertEquals(
+                                    root.queryForObject(
+                                            "SELECT COUNT(*) FROM "
+                                                    + f.prefix
+                                                    + "fu_task WHERE patient_id=? AND research_enrollment_id=?",
+                                            Integer.class,
+                                            other.patient,
+                                            Long.parseLong(other.a1)),
+                                    data(tasks).get("total"),
+                                    "任务列表是本院该入组的");
+                        } else {
+                            assertEquals(40400, code(tasks), tasks.toString());
+                        }
+                        var recordList =
+                                request(HttpMethod.GET, enrollment + "/records", admin, null);
+                        if (code(recordList) == 0) {
+                            assertEquals(
+                                    root.queryForObject(
+                                            "SELECT COUNT(*) FROM "
+                                                    + f.prefix
+                                                    + "fu_record WHERE research_enrollment_id=? AND deleted=0",
+                                            Integer.class,
+                                            Long.parseLong(other.a1)),
+                                    data(recordList).get("total"),
+                                    "记录列表是本院该入组的");
+                        } else {
+                            assertEquals(40400, code(recordList), recordList.toString());
+                        }
+
+                        // 两个租户的项目编码相同：按编码检索只出本院的项目
+                        List<?> found = pageItems(request(HttpMethod.GET, f.search, admin, null));
+                        assertTrue(!found.isEmpty(), "按编码应检索到本院的项目");
+                        for (Object row : found) {
+                            Map<?, ?> item = (Map<?, ?>) row;
+                            assertTrue(carriesOwnMark(f, item.get("name")), "检索结果只含本院的项目：" + item);
+                        }
+                    } finally {
+                        root.update(
+                                "UPDATE " + f.prefix + "rs_project SET name=? WHERE id=?",
+                                nameBefore,
+                                f.projectId);
+                        root.update(
+                                "UPDATE " + f.prefix + "rs_project SET name=? WHERE id=?",
+                                nameBeforeB,
+                                f.projectB);
+                    }
+                });
+    }
+
     /** 场景 15（最后执行，移除成员后其他场景都没法跑）：成员列表、移除成员、访问同步收窄。 */
     @Test
-    @Order(24)
+    @Order(26)
     void research15_memberRevokedAccessShrinks() {
         forEachFlow(
                 "场景 15 移除项目成员",
@@ -1998,7 +2512,7 @@ class PlatformTenantModuleMySqlIT {
 
     /** 场景 16（RS-16a）：场景链结束后再核对一次关闭影响评估的在组人数（退出、再入组的增减都要反映）。 */
     @Test
-    @Order(25)
+    @Order(27)
     void research16_moduleCloseImpactCountsActiveEnrollments() {
         forEachFlow(
                 "场景 16 关闭影响评估带在组人数",
@@ -2023,6 +2537,153 @@ class PlatformTenantModuleMySqlIT {
                     assertEquals(
                             active, ((Number) impact.get("activeEnrollmentCount")).longValue());
                 });
+    }
+
+    /** 场景 16b（RS-17，验收「开关关闭 40301」）：平台端关闭科研模块后，医院端科研接口一律 40301、菜单收回；数据与角色授权保留。 */
+    @Test
+    @Order(28)
+    void research16b_closedModuleRejectsHospitalAccess() {
+        forEachFlow(
+                "场景 16b 关闭科研模块",
+                f -> {
+                    String doctor = f.doctor;
+                    long enrollments =
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM " + f.prefix + "rs_enrollment",
+                                    Long.class);
+                    var closed =
+                            post(
+                                    Map.of("reason", "科研试点暂停（示例）"),
+                                    "/api/platform/tenants/"
+                                            + f.tenantId
+                                            + "/modules/research/close",
+                                    loginPlatform("platform.admin"));
+                    assertEquals(0, code(closed), closed.toString());
+                    assertEquals("CLOSED", data(closed).get("status"));
+
+                    for (String path :
+                            List.of(f.search, f.detail, f.detail + "/protocols", f.history)) {
+                        assertEquals(
+                                40301,
+                                code(request(HttpMethod.GET, path, doctor, null)),
+                                "模块关闭后科研接口应 40301：" + path);
+                    }
+                    assertFalse(
+                            menuTitles(request(HttpMethod.GET, "/api/hospital/menus", doctor, null))
+                                    .contains("科研项目"),
+                            "关闭后菜单应收回科研项目");
+                    // 只收回菜单与接口：数据保留
+                    assertEquals(
+                            enrollments,
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM " + f.prefix + "rs_enrollment",
+                                    Long.class));
+                });
+    }
+
+    /** 方案节点的偏移（场景 12b 的计划夹具）。 */
+    private record PlanOffset(int value, String unit) {}
+
+    /**
+     * 场景 12b 的计划夹具（RS-17）：PUBLISHED、起算字段 SURGERY_DATE、一个 FIXED 子计划，子计划下每个偏移一个采集节点；
+     * 入组前已过窗口的次数补建为补录任务。
+     */
+    private long insertResearchPlan(
+            String prefix, String code, String name, List<PlanOffset> offsets) {
+        root.update(
+                "INSERT INTO "
+                        + prefix
+                        + "fu_plan(code,name,version,status,start_date_field) VALUES(?,?,1,'PUBLISHED','SURGERY_DATE')",
+                code,
+                name);
+        long plan =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "fu_plan WHERE code=?", Long.class, code);
+        root.update(
+                "INSERT INTO "
+                        + prefix
+                        + "fu_plan_node(plan_id,node_type,name,repeat_mode,repeat_count) VALUES(?,'SUBPLAN','子计划（示例）','FIXED',1)",
+                plan);
+        long parent =
+                root.queryForObject(
+                        "SELECT id FROM " + prefix + "fu_plan_node WHERE plan_id=?",
+                        Long.class,
+                        plan);
+        for (PlanOffset offset : offsets) {
+            root.update(
+                    "INSERT INTO "
+                            + prefix
+                            + "fu_plan_node(plan_id,parent_id,node_type,name,task_type,offset_value,offset_unit,passed_window_action)"
+                            + " VALUES(?,?,'NODE',?,'FORM',?,?,'BACKFILL')",
+                    plan,
+                    parent,
+                    name + " +" + offset.value() + " " + offset.unit() + "（示例）",
+                    offset.value(),
+                    offset.unit());
+        }
+        return plan;
+    }
+
+    /** 计划下的采集节点（NODE）编号，按 id 升序。 */
+    private List<String> planNodes(String prefix, long plan) {
+        return root.queryForList(
+                "SELECT id FROM "
+                        + prefix
+                        + "fu_plan_node WHERE plan_id=? AND node_type='NODE' ORDER BY id",
+                String.class,
+                plan);
+    }
+
+    private static Map<String, Object> binding(String nodeId, String formCode, int formVersion) {
+        return Map.of(
+                "nodeId", nodeId, "form", Map.of("formCode", formCode, "formVersion", formVersion));
+    }
+
+    /** 场景 12b 的第二名患者：研究任务的通知与事件、研究记录及其字段历史、任务、研究入组，最后删患者。 */
+    private void cleanSecondPatient(String prefix, long patient) {
+        for (String table : List.of("ntf_message", "ntf_send_log")) {
+            root.update(
+                    "DELETE FROM "
+                            + prefix
+                            + table
+                            + " WHERE research_task_id IN (SELECT id FROM "
+                            + prefix
+                            + "fu_task WHERE patient_id=?)",
+                    patient);
+        }
+        root.update(
+                "DELETE FROM "
+                        + prefix
+                        + "sys_outbox WHERE event_type IN ('ResearchTaskOpened','ResearchTaskOverdue')"
+                        + " AND JSON_EXTRACT(payload,'$.taskId') IN (SELECT id FROM "
+                        + prefix
+                        + "fu_task WHERE patient_id=?)",
+                patient);
+        root.update(
+                "DELETE FROM "
+                        + prefix
+                        + "fe_field_history WHERE record_type='FU_RECORD' AND record_id IN (SELECT id FROM "
+                        + prefix
+                        + "fu_record WHERE patient_id=?)",
+                patient);
+        root.update("DELETE FROM " + prefix + "fu_record WHERE patient_id=?", patient);
+        root.update("DELETE FROM " + prefix + "fu_task WHERE patient_id=?", patient);
+        root.update("DELETE FROM " + prefix + "fu_enrollment WHERE patient_id=?", patient);
+        root.update("DELETE FROM " + prefix + "rs_enrollment WHERE patient_id=?", patient);
+        root.update("DELETE FROM " + prefix + "pt_patient WHERE id=?", patient);
+    }
+
+    /** 场景 12c：本院库里这个项目编号的项目名；没有这个编号时返回 null。 */
+    private String ownProjectName(ResearchFlow f, String id) {
+        return root.query(
+                "SELECT name FROM " + f.prefix + "rs_project WHERE id=?",
+                rs -> rs.next() ? rs.getString(1) : null,
+                Long.parseLong(id));
+    }
+
+    /** 场景 12c：项目名是否带本院的租户标记（场景里给本院项目临时改的名）。 */
+    private static boolean carriesOwnMark(ResearchFlow f, Object name) {
+        return name != null && String.valueOf(name).contains("·" + f.tenant + "（示例）");
     }
 
     /** 场景链结束（或中断）后的兜底清理：顺序与原先各层 finally 由内到外一致，一个租户清理失败不影响其余租户。 */
