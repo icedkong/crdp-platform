@@ -126,6 +126,10 @@ class PlatformTenantScopeMySqlIT {
     /** 运行前 plt_scope_log 的最大 id，清理时只删其后产生的变更记录。 */
     private static long scopeLogMaxIdBefore;
 
+    /** 运行前各租户库 sys_role_menu 的全部行（库 → 行），清理时把本 IT 清掉的授权补回。 */
+    private static final Map<String, List<Map<String, Object>>> ROLE_GRANTS_BEFORE =
+            new LinkedHashMap<>();
+
     @Autowired private TestRestTemplate rest;
 
     /**
@@ -163,6 +167,15 @@ class PlatformTenantScopeMySqlIT {
                 platform.queryForObject(
                         "SELECT COALESCE(MAX(id), 0) FROM plt_scope_log", Long.class);
         scopeLogMaxIdBefore = maxId == null ? 0L : maxId;
+        // 收回范围会从租户库各角色上清掉授权，逐库记下运行前的全部行
+        for (String schema :
+                root.queryForList(
+                        "SELECT schema_name FROM information_schema.schemata"
+                                + " WHERE schema_name LIKE 't\\_%'",
+                        String.class)) {
+            ROLE_GRANTS_BEFORE.put(
+                    schema, root.queryForList("SELECT * FROM " + schema + ".sys_role_menu"));
+        }
     }
 
     /** 把一张范围配置表恢复为运行前的快照。 */
@@ -208,6 +221,27 @@ class PlatformTenantScopeMySqlIT {
         platform.update(
                 "UPDATE plt_tenant_module SET status = 'OPEN', closed_at = NULL, reason = NULL,"
                         + " operator_id = NULL WHERE tenant_id = 2 AND module_code = 'followup'");
+        // 被本 IT 清掉的角色授权按运行前快照补回（只补缺的，不多删）。收回 22 连带收回一批随访菜单，涉及 16 个角色；
+        // 下面的逐条补授只覆盖 TENANT_ADMIN、FOLLOWUP_DOCTOR 和模板类型角色，A 预置的病区医生 / 随访员 / 科主任是自定义角色，
+        // 此后一直缺 followup:task:view——排在本类后面的用例（如 BRegressionAUnaffectedIT 用预置随访员认领任务）就会得到 40300
+        ROLE_GRANTS_BEFORE.forEach(
+                (schema, rows) -> {
+                    if (rows.isEmpty()) {
+                        return;
+                    }
+                    root.batchUpdate(
+                            "INSERT IGNORE INTO "
+                                    + schema
+                                    + ".sys_role_menu (role_id, menu_id)"
+                                    + " VALUES (?, ?)",
+                            rows.stream()
+                                    .map(
+                                            row ->
+                                                    new Object[] {
+                                                        row.get("role_id"), row.get("menu_id")
+                                                    })
+                                    .toList());
+                });
         // 租户库角色授权恢复种子：22 重新授予两个角色，211 的临时授予清掉
         root.update(
                 "INSERT IGNORE INTO t_demoa.sys_role_menu (role_id, menu_id)"
@@ -556,6 +590,13 @@ class PlatformTenantScopeMySqlIT {
                 ((Number) preview.get("affectedUserCount")).intValue(),
                 "2 名演示用户 + A、B 预置各 28 名用户（16 病区医生 + 8 随访员 + 4 科主任）+ C 预置全部 27 名用户（护士持 223 也计入收回影响）受影响");
 
+        // 审计只追加：开通科研模块、放开敏感权限的其他 IT（PlatformTenantModuleMySqlIT 等）也写 SCOPE_UPDATE，
+        // 而用例类的先后随文件系统变化（CI 不指定 runOrder）。只断言本次保存新增一条，不断言全表只有一条
+        int scopeUpdatesBefore =
+                platform.queryForObject(
+                        "SELECT COUNT(*) FROM plt_audit_log WHERE event_type = 'SCOPE_UPDATE'",
+                        Integer.class);
+
         // 保存（PLT-SCOPE-006、008）：自动收回租户库角色授权 + 受影响用户权限版本递增 + 变更记录
         Map<String, Object> change =
                 data(
@@ -610,10 +651,11 @@ class PlatformTenantScopeMySqlIT {
                                 + " '按合同收回随访任务（示例）'",
                         Integer.class));
         assertEquals(
-                1,
+                scopeUpdatesBefore + 1,
                 platform.queryForObject(
                         "SELECT COUNT(*) FROM plt_audit_log WHERE event_type = 'SCOPE_UPDATE'",
-                        Integer.class));
+                        Integer.class),
+                "本次保存写一条 SCOPE_UPDATE 审计");
         Map<String, Object> view =
                 data(
                         request(
