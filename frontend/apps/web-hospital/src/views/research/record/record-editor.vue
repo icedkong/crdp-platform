@@ -1,5 +1,6 @@
 <script lang="ts" setup>
-import type { ResearchRecordDetail } from '@crdp/api';
+import type { ResearchComparison, ResearchRecordDetail } from '@crdp/api';
+import type { PreviousRecord } from '@crdp/form-engine';
 
 import {
   computed,
@@ -33,6 +34,7 @@ import {
   Result,
   Skeleton,
   Space,
+  Tag,
 } from 'ant-design-vue';
 
 import {
@@ -40,6 +42,7 @@ import {
   saveResearchRecord,
   submitResearchRecord,
 } from '#/api/core/research';
+import { fetchResearchComparison } from '#/api/core/research-contact';
 import ConflictBanner from '#/components/followup/conflict-banner.vue';
 import FormStatusBar from '#/components/followup/form-status-bar.vue';
 import { usePermission } from '#/reference/use-permission';
@@ -48,6 +51,7 @@ import { diffChanges } from '#/views/followup/record/logic';
 
 import { researchDraftKey } from '../participation/logic';
 import { isResearchDenied, researchError } from '../projects/logic';
+import ResearchReports from './research-reports.vue';
 
 const props = defineProps<{
   enrollmentId: string;
@@ -84,6 +88,8 @@ const canRead = computed(
     hasPermission('research:record:view'),
 );
 const detail = ref<ResearchRecordDetail>();
+/** 同一研究的前次访视值与启用规则（RS-16）：rules 并入渲染器模板，previous 供「上次：值（日期）」与标红。 */
+const comparison = ref<null | ResearchComparison>(null);
 const data = ref<Record<string, unknown>>({});
 const saved = ref<Record<string, unknown>>({});
 const version = ref(0);
@@ -110,6 +116,31 @@ const currentRecord = () =>
 let sequence = 0;
 let mounted = true;
 
+const compareRules = computed(() => comparison.value?.rules ?? null);
+const previousRecord = computed<null | PreviousRecord>(() => {
+  const previous = comparison.value?.previous;
+  return previous
+    ? {
+        date: previous.visitDate ?? null,
+        kind: previous.kind,
+        recordId: previous.recordId ?? null,
+        values: previous.values,
+      }
+    : null;
+});
+const rendererSchema = computed(() =>
+  detail.value
+    ? { ...detail.value.schema, compareRules: compareRules.value }
+    : detail.value?.schema,
+);
+/** 对比口径文案：前次值只取同一研究的前次访视；没有前次记录即首次采集。 */
+const comparisonText = computed(() => {
+  if (!detail.value || (comparison.value?.rules.length ?? 0) === 0) return '';
+  const previous = comparison.value?.previous;
+  if (!previous) return '首次采集';
+  return `${previous.kind === 'BASELINE' ? '研究基线' : '上次随访'} ${previous.visitDate ?? ''}`.trim();
+});
+
 const readonly = computed(
   () =>
     !inView.value ||
@@ -129,6 +160,7 @@ const dirty = computed(
 function clear() {
   valid.value = false;
   detail.value = undefined;
+  comparison.value = null;
   data.value = {};
   saved.value = {};
   errors.value = [];
@@ -206,7 +238,10 @@ async function load(preserve = false) {
     ) {
       detail.value = result;
       valid.value = true;
-    } else apply(result);
+    } else {
+      apply(result);
+      void loadComparison(token);
+    }
     return true;
   } catch (error) {
     if (!mounted || sequence !== token) return false;
@@ -224,6 +259,21 @@ async function load(preserve = false) {
     return false;
   } finally {
     if (sequence === token) loading.value = false;
+  }
+}
+
+/** 前次对比读取失败不影响记录本身（访问权限已由记录详情校验），按没有对比处理。 */
+async function loadComparison(token: number) {
+  comparison.value = null;
+  try {
+    const result = await fetchResearchComparison(
+      props.patientId,
+      props.enrollmentId,
+      props.recordId,
+    );
+    if (mounted && sequence === token) comparison.value = result;
+  } catch {
+    // 无对比规则或读取失败：不显示对比，不提示
   }
 }
 
@@ -468,6 +518,9 @@ onUnmounted(() => {
           <span>
             {{ detail.schema.name }} · v{{ detail.record.formVersion }} · 入组
             #{{ enrollmentId }}
+            <Tag v-if="comparisonText" data-testid="research-comparison-text">
+              {{ comparisonText }}
+            </Tag>
           </span>
           <FormStatusBar
             v-if="!readonly"
@@ -526,12 +579,26 @@ onUnmounted(() => {
           <FormRenderer
             ref="renderer"
             v-model="data"
+            :highlight-enabled="(compareRules?.length ?? 0) > 0"
             :mode="readonly || busy ? 'readonly' : 'edit'"
-            :schema="detail.schema"
+            :previous="previousRecord"
+            :schema="rendererSchema"
             :show-errors="showErrors"
             @field-blur="autosave.noteBlur()"
           />
         </form>
+        <ResearchReports
+          v-if="hasPermission('research:report:view')"
+          :active="detail.active"
+          :enrollment-id="enrollmentId"
+          :location-text="`${detail.record.nodeName ?? '随访记录'} · ${detail.record.visitDate ?? visitDate}`"
+          :patient-id="patientId"
+          :record-id="recordId"
+          :submitted="detail.record.status !== 'DRAFT'"
+          class="print-hidden"
+          @mapped="load()"
+          @refresh="load()"
+        />
         <div
           v-if="!readonly"
           class="sticky mt-4 flex justify-end bg-card py-4"

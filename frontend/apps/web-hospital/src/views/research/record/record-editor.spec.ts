@@ -16,6 +16,18 @@ vi.mock('#/api/core/research', () => ({
   saveResearchRecord: api.save,
   submitResearchRecord: api.submit,
 }));
+// RS-16：前次对比经 mock；「报告与附件」分段另有自己的组件与接口，这里只验证接入
+const contact = vi.hoisted(() => ({ comparison: vi.fn() }));
+vi.mock('#/api/core/research-contact', () => ({
+  fetchResearchComparison: contact.comparison,
+}));
+vi.mock('./research-reports.vue', () => ({
+  default: {
+    props: ['active', 'enrollmentId', 'locationText', 'submitted'],
+    template:
+      '<section data-testid="research-reports">{{ locationText }}|{{ submitted ? "已提交" : "草稿" }}|{{ active ? "在组" : "已退出" }}</section>',
+  },
+}));
 vi.mock('#/reference/use-permission', () => ({
   usePermission: () => ({ hasPermission: () => true }),
 }));
@@ -223,4 +235,77 @@ it('恢复草稿只应用于原入组和记录', async () => {
   expect(
     (other.get('[data-testid=answer]').element as HTMLInputElement).value,
   ).toBe('');
+});
+
+it('前次对比只取同一研究的前次访视，没有前次记录时显示首次采集', async () => {
+  const rule = {
+    categoryKey: 'visit',
+    enabled: true,
+    formCode: 'FOLLOWUP-26',
+    id: 1,
+    message: '与上次相比变化明显（示例）',
+    name: '答案变化（示例）',
+    params: {},
+    ruleCode: 'ANSWER_CHANGE',
+    ruleType: 'CHANGE_ABS',
+    ruleTypeLabel: '变化值',
+    targetField: 'answer',
+  };
+  contact.comparison.mockResolvedValue({ previous: null, rules: [rule] });
+  api.fetch.mockResolvedValue(detail('26', '36'));
+  const wrapper = editor('26', '36');
+  await flushPromises();
+  expect(contact.comparison).toHaveBeenCalledWith('11', '26', '36');
+  expect(wrapper.get('[data-testid=research-comparison-text]').text()).toBe(
+    '首次采集',
+  );
+  expect(wrapper.get('[data-testid=research-reports]').text()).toMatch(
+    /^随访节点（示例） · \d{4}-\d{2}-\d{2}\|草稿\|在组$/,
+  );
+});
+
+it('有前次随访时显示上次随访日期，前次是研究基线时显示研究基线', async () => {
+  contact.comparison.mockResolvedValue({
+    previous: {
+      kind: 'FOLLOWUP',
+      recordId: '35',
+      source: 'TASK',
+      values: { answer: '上次答案（示例）' },
+      visitDate: '2026-05-01',
+    },
+    rules: [
+      {
+        categoryKey: 'visit',
+        enabled: true,
+        formCode: 'FOLLOWUP-27',
+        id: 1,
+        message: '（示例）',
+        name: '（示例）',
+        params: {},
+        ruleCode: 'ANSWER_CHANGE',
+        ruleType: 'CHANGE_ABS',
+        ruleTypeLabel: '变化值',
+        targetField: 'answer',
+      },
+    ],
+  });
+  api.fetch.mockResolvedValue(detail('27', '37', '', true));
+  const wrapper = editor('27', '37');
+  await flushPromises();
+  expect(wrapper.get('[data-testid=research-comparison-text]').text()).toBe(
+    '上次随访 2026-05-01',
+  );
+  expect(wrapper.get('[data-testid=research-reports]').text()).toMatch(
+    /^随访节点（示例） · \d{4}-\d{2}-\d{2}\|已提交\|在组$/,
+  );
+});
+
+it('没有启用对比规则时不显示对比口径', async () => {
+  contact.comparison.mockResolvedValue({ previous: null, rules: [] });
+  api.fetch.mockResolvedValue(detail('28', '38'));
+  const wrapper = editor('28', '38');
+  await flushPromises();
+  expect(wrapper.find('[data-testid=research-comparison-text]').exists()).toBe(
+    false,
+  );
 });
