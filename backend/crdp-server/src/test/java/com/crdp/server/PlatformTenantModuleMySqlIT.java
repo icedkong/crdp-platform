@@ -2201,6 +2201,14 @@ class PlatformTenantModuleMySqlIT {
                     aSummary.get(metric.toLowerCase(java.util.Locale.ROOT)),
                     data(drill).get("total"));
             assertEquals(((Number) data(drill).get("total")).intValue(), items.size());
+            // RS-16：明细行带显示用的标签；患者姓名与病案号按接收人的字段策略脱敏，不给明文
+            Map<?, ?> row = (Map<?, ?>) items.getFirst();
+            assertNotNull(row.get("patientName"), "明细行应带患者姓名（脱敏）");
+            assertNotNull(row.get("mrn"), "明细行应带病案号（脱敏）");
+            assertNotNull(row.get("wardLabel"), "明细行应带病区");
+            assertNotNull(row.get("doctorLabel"), "明细行应带责任医生");
+            assertFalse(row.get("patientName").toString().contains("研究患者（示例）"), "姓名不给明文");
+            assertFalse(row.get("mrn").toString().contains("研究病案（示例）"), "病案号不给明文");
         }
         var enrollments =
                 pageItems(

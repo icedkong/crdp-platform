@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import com.crdp.followup.research.infra.mapper.ResearchEnrollmentMapper;
 import com.crdp.followup.stats.infra.mapper.ResearchStatsMapper;
 import com.crdp.framework.audit.AuditLogger;
+import com.crdp.framework.crypto.CryptoService;
 import com.crdp.framework.security.ScopeSnapshot;
 import com.crdp.framework.security.SessionPrincipal;
 import com.crdp.framework.web.ApiException;
@@ -21,7 +22,9 @@ class ResearchStatsServiceTest {
     void tenantViewCannotUseMatchingHospitalUserIdToReadResearch() {
         var mapper = mock(ResearchStatsMapper.class);
         var enrollments = mock(ResearchEnrollmentMapper.class);
-        var service = new ResearchStatsService(mapper, enrollments, mock(AuditLogger.class));
+        var service =
+                new ResearchStatsService(
+                        mapper, enrollments, mock(AuditLogger.class), mock(CryptoService.class));
         var view =
                 new SessionPrincipal(
                         "test",

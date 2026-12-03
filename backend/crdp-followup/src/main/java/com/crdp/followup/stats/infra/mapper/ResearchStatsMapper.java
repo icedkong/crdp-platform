@@ -72,6 +72,10 @@ public interface ResearchStatsMapper {
 
     record Workload(String doctorId, String label, long patients, long enrollments, long visits) {}
 
+    /**
+     * 明细行。nameCipher / mrnCipher 是患者主档的信封密文，由应用层解密后交给 {@code @MaskedByPolicy} 按接收人的字段策略脱敏；
+     * 其余标签（病区、责任医生、方案）供统计明细直接显示。
+     */
     record Item(
             String enrollmentId,
             String patientId,
@@ -84,7 +88,23 @@ public interface ResearchStatsMapper {
             LocalDate visitDate,
             String source,
             String formCode,
-            Integer formVersion) {}
+            Integer formVersion,
+            String nameCipher,
+            String mrnCipher,
+            String wardLabel,
+            String doctorLabel,
+            String protocolLabel) {}
+
+    String DRILL =
+            """
+        m.enrollmentId,m.patientId,m.protocolId,m.itemId,m.recordId,m.status,m.enrolledOn,m.exitedOn,m.visitDate,m.source,m.formCode,m.formVersion,
+        p.name_cipher AS nameCipher,p.mrn_cipher AS mrnCipher,w.name AS wardLabel,
+        COALESCE(u.display_name,'未分配') AS doctorLabel,CONCAT('方案 #',m.protocolId) AS protocolLabel
+        FROM metric_rows m
+        LEFT JOIN pt_patient p ON p.id=m.patientId
+        LEFT JOIN ward w ON w.id=p.ward_id
+        LEFT JOIN sys_user u ON u.id=p.responsible_user_id
+        """;
 
     record Option(String id, String label) {}
 
@@ -121,8 +141,8 @@ public interface ResearchStatsMapper {
                     + VISIBLE
                     + ROWS
                     + " SELECT "
-                    + DETAIL
-                    + " FROM metric_rows ORDER BY itemId LIMIT #{size} OFFSET #{offset} </script>")
+                    + DRILL
+                    + " ORDER BY m.itemId LIMIT #{size} OFFSET #{offset} </script>")
     List<Item> list(long project, long actor, Filter filter, String metric, long offset, int size);
 
     @Select(

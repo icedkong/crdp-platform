@@ -160,7 +160,7 @@ H5 沿用 `/api/h5/upload/{token}` 系列接口。研究二维码信息的 fixed
 | GET / | `research:stats:view`。返回 patients、enrollments、visits 三项指标 |
 | GET /filters | `research:stats:view`。仅返回可见入组对应的方案、病区和责任医生选项 |
 | GET /doctor-workload | `research:stats:view`。按患者当前责任医生分组返回同样的三项指标 |
-| GET /drill | `research:stats:view`。传 metric（PATIENTS、ENROLLMENTS 或 VISITS），返回对应明细分页与总数 |
+| GET /drill | `research:stats:view`。传 metric（PATIENTS、ENROLLMENTS 或 VISITS），返回对应明细分页与总数；明细行带患者姓名与病案号（按接收人字段策略脱敏，与患者列表同口径）及病区、责任医生、方案标签（RS-16） |
 | POST /exports | `research:stats:export`，二次认证。JSON 包含 metric、可选筛选和 reason，固化已授权的导出行 |
 | GET /exports | `research:stats:export`。分页查看仍有权访问的本人导出作业 |
 | GET /exports/{jobId} | `research:stats:export`。读取本人作业状态 |
