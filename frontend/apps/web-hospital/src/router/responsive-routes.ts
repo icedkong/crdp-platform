@@ -1,8 +1,9 @@
 /**
  * E24 / NFR-RESP-002：已做手机（<768）响应式的路由（按路由名登记）。
  * 名单外的路由在手机上由响应式守卫（E24-T01）整页替换为 MobileBlocker
- * 「请在电脑或平板上操作」。名单即 design-system §12「只有 5 个页面做响应式」
- * 的落点，锁定用例见 views/followup/device-matrix.spec.ts（E24-T08 真机矩阵）。
+ * 「请在电脑或平板上操作」。名单即 design-system §12 响应式名单的落点
+ * （5 类随访页面、基线分节编辑与两条科研路由），锁定用例见
+ * views/followup/device-matrix.spec.ts（E24-T08 真机矩阵）。
  */
 export const responsiveRouteNames: ReadonlySet<string> = new Set([
   // E24-T09 走查补登记：基线分节编辑（plt_menu 227）pages.md §0.1 标响应式

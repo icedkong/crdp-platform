@@ -1,4 +1,8 @@
--- 通知和统计使用相同的研究入组访问范围。
+-- 研究入组的访问范围（ADR 0010）：科研数据须同时满足「项目成员」与「院内患者范围」。
+-- rs_enrollment_access 一行 = 某位启用用户可见的某次研究入组。院内范围与数据范围改写器同一口径（病区 / 科室 / 负责科室 /
+-- 自定义科室 / 仅本人及任务负责人，取启用角色的并集）；任务负责人分支取 fu_legacy_task，与研究任务无关。
+-- 通知作业没有登录会话，按同一视图实时判断目标用户是否仍可见该任务（RS-12：撤权后旧通知不再透露参与事实）。
+-- 这里是口径的 SQL 落点；Java 改写器（RestrictedScopeRewriter）另有一份，范围规则变更时两处同步修改并各自测试。
 CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW rs_enrollment_access AS
 SELECT e.id AS enrollment_id,e.project_id,p.id AS patient_id,m.user_id
 FROM rs_enrollment e
@@ -24,30 +28,8 @@ WHERE EXISTS (
   )
 );
 
-CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW rs_notice_task_access AS
+CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW rs_notice_task_access AS
 SELECT t.id AS task_id,a.enrollment_id,a.project_id,a.patient_id,a.user_id
 FROM fu_task t
 JOIN rs_enrollment_access a ON a.enrollment_id=t.research_enrollment_id
  AND a.project_id=t.research_project_id AND a.patient_id=t.patient_id;
-
-CREATE TABLE rs_stats_export (
-  export_id BIGINT NOT NULL PRIMARY KEY,
-  project_id BIGINT NOT NULL,
-  KEY idx_rs_stats_export_project (project_id,export_id),
-  FOREIGN KEY (export_id) REFERENCES job_export(id) ON DELETE CASCADE,
-  FOREIGN KEY (project_id) REFERENCES rs_project(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
-CREATE TABLE rs_stats_export_row (
-  export_id BIGINT NOT NULL,
-  item_id BIGINT NOT NULL,
-  enrollment_id BIGINT NOT NULL,
-  record_id BIGINT NULL,
-  PRIMARY KEY (export_id,item_id),
-  FOREIGN KEY (export_id) REFERENCES rs_stats_export(export_id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
-INSERT IGNORE INTO sys_role_menu(role_id,menu_id)
-SELECT r.id,m.menu_id FROM sys_role r
-JOIN (SELECT 9621 AS menu_id UNION ALL SELECT 9622 UNION ALL SELECT 9623) m
-WHERE r.built_in=1 AND r.code='TENANT_ADMIN';

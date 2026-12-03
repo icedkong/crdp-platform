@@ -12,6 +12,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,8 @@ import org.springframework.test.context.ActiveProfiles;
  *   <li>模块级配置：默认取模块定义、租户覆盖、未知配置项 40001、未开通 40901；
  *   <li>开通记录（PLT-MOD-009）与权限控制（无 platform:tenant:module:open 40300）；
  *   <li>新建向导带 modules：base + followup 落 OPEN、配置初始化、菜单可见。
+ *   <li>科研模块（F2 拆分后的 15
+ *       个按序场景，见「科研场景链」）：开通与建项、成员授权、方案版本、入组、基线、排期与范围、通知、记录、联系、导入、对比、统计与导出（敏感权限，须平台放开）、报告、方案基线用途校验、移除成员。
  * </ol>
  *
  * <p>门控 CRDP_IT_MYSQL_PORT（docker compose 的 MySQL 与 Redis），自建自清（恢复模块状态、删除本 IT 的 开通记录 / 审计 /
@@ -46,6 +49,7 @@ import org.springframework.test.context.ActiveProfiles;
         properties = "server.port=0")
 @EnabledIfEnvironmentVariable(named = "CRDP_IT_MYSQL_PORT", matches = "\\d+")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PlatformTenantModuleMySqlIT {
 
     private static final String DEMO_PASSWORD = "Demo@2026";
@@ -637,105 +641,1302 @@ class PlatformTenantModuleMySqlIT {
         }
     }
 
+    // ---------------------------------------------------------------- 科研场景链（F2）
+    //
+    // 原先是一条约 2100 行的用例，把下面 15 个场景层层嵌套在一个方法里。拆分后各场景按 @Order 顺序执行、在两个
+    // 演示租户上各跑一遍，共用 ResearchFlow 里保存的前置状态：前一个场景写入，后一个场景读取。执行顺序与原先一致
+    // （方案场景尾部的基线校验排在入组 → 报告之后），断言原样保留。
+    //
+    // 每一层的清理仍在原先 finally 的位置：场景 12 之后收回放开的导出权限、场景 13 之后清入组数据、场景 14 之后
+    // 清方案夹具、场景 15 之后清菜单授权，所以后面的场景看到的状态与原先相同（例如场景 15 里管理员按项目编码
+    // 搜索只会命中项目 A——项目 B 的编码也含这个关键字，但它已经删掉了）。中途失败没执行到的清理、关闭模块和
+    // 删项目由 cleanResearchData 兜底：清理都按主键删除，重复执行没有副作用。
+
+    /** 科研场景链的前置状态（每个演示租户一份），字段按产出它的场景分组。 */
+    private static final class ResearchFlow {
+        final String tenant;
+        final long tenantId;
+        final String schema;
+        final String prefix;
+
+        /** 在哪个场景失败；之后的场景对该租户直接报告「前置场景失败」而不再执行。 */
+        String brokenAt;
+
+        // 场景 1 开通与建项
+        String admin;
+        String path;
+        String projectId;
+        long lead;
+        // 场景 2 项目成员授权
+        String doctor;
+        String detail;
+        String search;
+        String target;
+        long role;
+        // 场景 3 方案版本
+        String fixture;
+        long plan;
+        Object protocolA;
+        Map<String, Object> draft;
+        String node;
+        // 场景 4 研究入组
+        String projectB;
+        String a;
+        String b;
+        long patient;
+        String marker;
+        String history;
+        Map<String, Object> payload;
+        String a1;
+        String joinedB;
+        String baselineA;
+        String baselineB;
+        // 场景 6 入组排期与范围
+        java.time.LocalDate today;
+        String rejoined;
+        // 场景 7 候选任务
+        String day;
+        Object aTask;
+        Object bTask;
+        // 场景 8 研究记录
+        String record;
+        String backfillPath;
+        String extraRecord;
+        String form;
+        // 场景 12 研究统计与导出（F5）：平台放开过的导出权限与放开前的可分配范围
+        boolean exportReleased;
+        List<Object> assignableBefore;
+        long scopeLogMaxId;
+
+        ResearchFlow(String tenant, long tenantId) {
+            this.tenant = tenant;
+            this.tenantId = tenantId;
+            this.schema = "t_" + tenant;
+            this.prefix = schema + ".";
+        }
+    }
+
+    /** 两个演示租户的前置状态（场景 1 开始时建立）。 */
+    private static final Map<String, ResearchFlow> FLOWS = new java.util.LinkedHashMap<>();
+
+    private static String researchProjectCode;
+
+    /** 对每个租户执行一个场景。单个租户失败不中断另一个租户：失败汇总后抛出，并记下在该场景中断； 之后的场景对这个租户直接报告「前置场景失败」。 */
+    private void forEachFlow(String scenario, java.util.function.Consumer<ResearchFlow> step) {
+        List<Throwable> failures = new java.util.ArrayList<>();
+        for (ResearchFlow f : FLOWS.values()) {
+            if (f.brokenAt != null) {
+                failures.add(new AssertionError(f.tenant + "：前置场景「" + f.brokenAt + "」失败，本场景未执行"));
+                continue;
+            }
+            try {
+                step.accept(f);
+            } catch (Throwable ex) {
+                f.brokenAt = scenario;
+                failures.add(ex);
+            }
+        }
+        if (failures.isEmpty()) {
+            return;
+        }
+        Throwable first = failures.getFirst();
+        for (Throwable other : failures.subList(1, failures.size())) {
+            first.addSuppressed(other);
+        }
+        if (first instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        if (first instanceof Error error) {
+            throw error;
+        }
+        throw new AssertionError(first);
+    }
+
+    /** 场景 1：开通前 40301、菜单不含科研项目；开通后菜单可见；建项校验与首位负责人。 */
     @Test
-    void researchIsOptInAndOpeningDoesNotGrantTheCreatorMembership() {
+    @Order(10)
+    void research01_openModuleAndCreateProject() {
         connect();
-        String platformToken = loginPlatform("platform.admin");
-        String path = "/api/hospital/research/projects";
-        String projectCode = "RS03-" + java.util.UUID.randomUUID();
-        try {
-            for (String tenant : List.of("demoa", "demob")) {
-                long tenantId = tenant.equals("demoa") ? TENANT_A : TENANT_B;
-                String schema = "t_" + tenant;
-                // 同组的依赖校验用例会关闭随访。通过正常开通流程建立科研模块的前置状态。
-                if (!"OPEN".equals(moduleStatus(getModules(platformToken, tenantId), "followup"))) {
+        FLOWS.clear();
+        researchProjectCode = "RS03-" + java.util.UUID.randomUUID();
+        for (String tenant : List.of("demoa", "demob")) {
+            FLOWS.put(
+                    tenant, new ResearchFlow(tenant, tenant.equals("demoa") ? TENANT_A : TENANT_B));
+        }
+        forEachFlow(
+                "场景 1 开通与建项",
+                f -> {
+                    String tenant = f.tenant;
+                    long tenantId = f.tenantId;
+                    String schema = f.schema;
+                    String path = "/api/hospital/research/projects";
+                    String platformToken = loginPlatform("platform.admin");
+                    String projectCode = researchProjectCode;
+                    // 同组的依赖校验用例会关闭随访。通过正常开通流程建立科研模块的前置状态。
+                    if (!"OPEN"
+                            .equals(
+                                    moduleStatus(
+                                            getModules(platformToken, tenantId), "followup"))) {
+                        assertEquals(
+                                0,
+                                code(
+                                        post(
+                                                Map.of("reason", "科研试点依赖（示例）"),
+                                                "/api/platform/tenants/"
+                                                        + tenantId
+                                                        + "/modules/followup/open",
+                                                platformToken)));
+                    }
+                    String module = "/api/platform/tenants/" + tenantId + "/modules/research/";
+                    long lead =
+                            root.queryForObject(
+                                    "SELECT id FROM "
+                                            + schema
+                                            + ".sys_user WHERE username='doctor.demo'",
+                                    Long.class);
+                    Map<String, Object> project =
+                            Map.of(
+                                    "code",
+                                    projectCode,
+                                    "name",
+                                    "科研项目（示例）",
+                                    "leadUserId",
+                                    String.valueOf(lead));
+                    String admin = loginHospital(tenant);
+                    assertEquals(40301, code(post(project, path, admin)));
+                    assertEquals(
+                            40301,
+                            code(request(HttpMethod.GET, path + "/1/protocols", admin, null)));
+                    assertFalse(
+                            menuTitles(request(HttpMethod.GET, "/api/hospital/menus", admin, null))
+                                    .contains("科研项目"));
+
                     assertEquals(
                             0,
                             code(
                                     post(
-                                            Map.of("reason", "科研试点依赖（示例）"),
-                                            "/api/platform/tenants/"
-                                                    + tenantId
-                                                    + "/modules/followup/open",
+                                            Map.of("reason", "科研开通（示例）"),
+                                            module + "open",
                                             platformToken)));
-                }
-                String module = "/api/platform/tenants/" + tenantId + "/modules/research/";
-                long lead =
-                        root.queryForObject(
-                                "SELECT id FROM "
-                                        + schema
-                                        + ".sys_user WHERE username='doctor.demo'",
-                                Long.class);
-                Map<String, Object> project =
-                        Map.of(
-                                "code",
-                                projectCode,
-                                "name",
-                                "科研项目（示例）",
-                                "leadUserId",
-                                String.valueOf(lead));
-                String admin = loginHospital(tenant);
-                assertEquals(40301, code(post(project, path, admin)));
-                assertEquals(
-                        40301, code(request(HttpMethod.GET, path + "/1/protocols", admin, null)));
-                assertFalse(
-                        menuTitles(request(HttpMethod.GET, "/api/hospital/menus", admin, null))
-                                .contains("科研项目"));
+                    admin = loginHospital(tenant);
+                    assertTrue(
+                            menuTitles(request(HttpMethod.GET, "/api/hospital/menus", admin, null))
+                                    .contains("科研项目"));
+                    assertEquals(
+                            40001,
+                            code(
+                                    post(
+                                            Map.of(
+                                                    "code",
+                                                    projectCode,
+                                                    "name",
+                                                    "科研项目（示例）",
+                                                    "leadUserId",
+                                                    "999999999"),
+                                            path,
+                                            admin)));
+                    assertEquals(
+                            40300,
+                            code(
+                                    post(
+                                            project,
+                                            path,
+                                            loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD))));
+                    Map<String, Object> result = post(project, path, admin);
+                    assertEquals(0, code(result), () -> "建项失败：" + code(result));
+                    Object id = data(result).get("id");
+                    assertEquals(
+                            List.of(lead),
+                            root.queryForList(
+                                    "SELECT user_id FROM "
+                                            + schema
+                                            + ".rs_project_member WHERE project_id=? AND member_role='LEAD'",
+                                    Long.class,
+                                    id));
+                    assertEquals(
+                            1,
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM "
+                                            + schema
+                                            + ".rs_project_member WHERE project_id=?",
+                                    Integer.class,
+                                    id));
+                    assertEquals(40902, code(post(project, path, admin)));
+                    f.admin = admin;
+                    f.path = path;
+                    f.projectId = String.valueOf(id);
+                    f.lead = lead;
+                });
+    }
 
-                assertEquals(
-                        0,
-                        code(post(Map.of("reason", "科研开通（示例）"), module + "open", platformToken)));
-                admin = loginHospital(tenant);
-                assertTrue(
-                        menuTitles(request(HttpMethod.GET, "/api/hospital/menus", admin, null))
-                                .contains("科研项目"));
-                assertEquals(
-                        40001,
-                        code(
-                                post(
-                                        Map.of(
-                                                "code",
-                                                projectCode,
-                                                "name",
-                                                "科研项目（示例）",
-                                                "leadUserId",
-                                                "999999999"),
-                                        path,
-                                        admin)));
-                assertEquals(
-                        40300,
-                        code(
-                                post(
-                                        project,
-                                        path,
-                                        loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD))));
-                Map<String, Object> result = post(project, path, admin);
-                assertEquals(0, code(result), () -> "建项失败：" + code(result));
-                Object id = data(result).get("id");
-                assertEquals(
-                        List.of(lead),
-                        root.queryForList(
-                                "SELECT user_id FROM "
-                                        + schema
-                                        + ".rs_project_member WHERE project_id=? AND member_role='LEAD'",
-                                Long.class,
-                                id));
-                assertEquals(
-                        1,
-                        root.queryForObject(
-                                "SELECT COUNT(*) FROM "
-                                        + schema
-                                        + ".rs_project_member WHERE project_id=?",
-                                Integer.class,
-                                id));
-                assertEquals(40902, code(post(project, path, admin)));
-                verifyProjectAccess(
-                        tenant, schema, projectCode, admin, path, String.valueOf(id), lead);
-            }
-        } finally {
-            for (String tenant : List.of("demoa", "demob")) {
-                long tenantId = tenant.equals("demoa") ? TENANT_A : TENANT_B;
-                String schema = "t_" + tenant;
+    /** 场景 2：未授权看不到项目；加为成员后可见，管理员（非成员）反而 40400。 */
+    @Test
+    @Order(11)
+    void research02_memberGrantedCanReadProject() {
+        forEachFlow(
+                "场景 2 项目成员授权",
+                f -> {
+                    String tenant = f.tenant;
+                    String schema = f.schema;
+                    String projectCode = researchProjectCode;
+                    String admin = f.admin;
+                    String path = f.path;
+                    String projectId = f.projectId;
+                    long doctorId = f.lead;
+                    String detail = path + "/" + projectId;
+                    String search = path + "?keyword=" + projectCode;
+                    String doctor = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
+                    assertEquals(40300, code(request(HttpMethod.GET, detail, doctor, null)));
+                    assertEquals(
+                            40300,
+                            code(request(HttpMethod.GET, detail + "/protocols", doctor, null)));
+                    long role =
+                            root.queryForObject(
+                                    "SELECT id FROM "
+                                            + schema
+                                            + ".sys_role WHERE code='FOLLOWUP_DOCTOR'",
+                                    Long.class);
+                    long nurse =
+                            root.queryForObject(
+                                    "SELECT id FROM "
+                                            + schema
+                                            + ".sys_user WHERE username='nurse.demo'",
+                                    Long.class);
+                    String target = detail + "/members/" + nurse;
+
+                    f.detail = detail;
+                    f.search = search;
+                    f.role = role;
+                    f.target = target;
+                    root.update(
+                            "INSERT INTO "
+                                    + schema
+                                    + ".sys_role_menu(role_id,menu_id) VALUES(?,9600),(?,9602),(?,9603),(?,9604),(?,9605)",
+                            role,
+                            role,
+                            role,
+                            role,
+                            role);
+                    doctor = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
+                    assertEquals(0, code(request(HttpMethod.GET, detail, doctor, null)));
+                    assertEquals(
+                            1, data(request(HttpMethod.GET, search, doctor, null)).get("total"));
+                    assertEquals(
+                            0, data(request(HttpMethod.GET, search, admin, null)).get("total"));
+                    assertEquals(40400, code(request(HttpMethod.GET, detail, admin, null)));
+                    assertEquals(
+                            40400,
+                            code(request(HttpMethod.PUT, target, admin, Map.of("baseVersion", 1))));
+                    assertEquals(
+                            40901,
+                            code(
+                                    request(
+                                            HttpMethod.DELETE,
+                                            detail + "/members/" + doctorId + "?baseVersion=1",
+                                            doctor,
+                                            null)));
+                    assertEquals(
+                            40001,
+                            code(
+                                    request(
+                                            HttpMethod.PUT,
+                                            target,
+                                            doctor,
+                                            Map.of("baseVersion", 0))));
+                    assertEquals(
+                            2,
+                            data(request(HttpMethod.PUT, target, doctor, Map.of("baseVersion", 1)))
+                                    .get("version"));
+                    assertEquals(0, code(request(HttpMethod.GET, detail, admin, null)));
+
+                    f.doctor = doctor;
+                });
+    }
+
+    /** 场景 3：同一计划的多个方案版本、发布与成员可见性（尾部的基线用途校验排在场景 14）。 */
+    @Test
+    @Order(12)
+    void research03_protocolVersions() {
+        forEachFlow(
+                "场景 3 方案版本",
+                f -> {
+                    String schema = f.schema;
+                    String code = researchProjectCode;
+                    String projectId = f.projectId;
+                    String path = f.detail + "/protocols";
+                    String lead = f.doctor;
+                    String member = f.admin;
+                    String prefix = schema + ".";
+                    String fixture = "RS05-" + code;
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "fu_plan(code,name,version,status,start_date_field) VALUES(?,'研究计划（示例）',1,'PUBLISHED','SURGERY_DATE')",
+                            fixture);
+                    long plan =
+                            root.queryForObject(
+                                    "SELECT id FROM " + prefix + "fu_plan WHERE code=?",
+                                    Long.class,
+                                    fixture);
+
+                    f.fixture = fixture;
+                    f.plan = plan;
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "fu_plan_node(plan_id,node_type,name,repeat_mode,repeat_count) VALUES(?,'SUBPLAN','科研子计划（示例）','FIXED',1)",
+                            plan);
+                    long parent =
+                            root.queryForObject(
+                                    "SELECT id FROM " + prefix + "fu_plan_node WHERE plan_id=?",
+                                    Long.class,
+                                    plan);
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "fu_plan_node(plan_id,parent_id,node_type,name,task_type) VALUES(? ,?,'NODE','首次采集（示例）','FORM'),(?,?,'NODE','第二采集（示例）','FORM'),(?,?,'NODE','提醒（示例）','REMINDER')",
+                            plan,
+                            parent,
+                            plan,
+                            parent,
+                            plan,
+                            parent);
+                    List<String> ids =
+                            root.queryForList(
+                                    "SELECT id FROM "
+                                            + prefix
+                                            + "fu_plan_node WHERE plan_id=? AND node_type='NODE' ORDER BY id",
+                                    String.class,
+                                    plan);
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "fe_form(code,name,usage_type) VALUES(?,'随访表（示例）','FOLLOWUP')",
+                            fixture);
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "fe_form_version(form_code,version) VALUES(?,1)",
+                            fixture);
+                    insertResearchFormField(prefix, fixture, 1, "f901");
+
+                    Map<String, Object> first =
+                            Map.of(
+                                    "nodeId",
+                                    ids.get(0),
+                                    "form",
+                                    Map.of("formCode", fixture, "formVersion", 1));
+                    Map<String, Object> second =
+                            Map.of(
+                                    "nodeId",
+                                    ids.get(1),
+                                    "form",
+                                    Map.of("formCode", "C_PROGRAM_FU", "formVersion", 1));
+                    Map<String, Object> draft =
+                            new java.util.HashMap<>(
+                                    Map.of(
+                                            "planId",
+                                            String.valueOf(plan),
+                                            "baseline",
+                                            Map.of("formCode", "A_BASELINE", "formVersion", 1),
+                                            "nodes",
+                                            List.of(first),
+                                            "baseVersion",
+                                            0));
+                    assertEquals(40400, code(post(draft, path, member)));
+                    Map<String, Object> created = post(draft, path, lead);
+                    assertEquals(0, code(created));
+                    String target = path + "/" + data(created).get("id");
+                    assertEquals(
+                            40400, code(request(HttpMethod.GET, path + "/options", member, null)));
+                    var options = request(HttpMethod.GET, path + "/options", lead, null);
+                    assertEquals(0, code(options));
+                    assertTrue(hasResearchOption(options, "plans", "id", Long.toString(plan)));
+                    assertTrue(hasResearchOption(options, "nodes", "id", ids.get(2)));
+                    assertTrue(hasResearchOption(options, "forms", "formCode", fixture));
+                    assertEquals(
+                            40400,
+                            code(request(HttpMethod.GET, target + "/preview", member, null)));
+                    var draftPreview = request(HttpMethod.GET, target + "/preview", lead, null);
+                    assertEquals(0, code(draftPreview));
+                    assertEquals(3, ((List<?>) data(draftPreview).get("nodes")).size());
+                    assertEquals(
+                            "REMINDER",
+                            ((Map<?, ?>) ((List<?>) data(draftPreview).get("nodes")).getLast())
+                                    .get("taskType"));
+                    assertEquals(0, data(request(HttpMethod.GET, path, member, null)).get("total"));
+                    assertEquals(
+                            40001, code(post(Map.of("baseVersion", 1), target + "/publish", lead)));
+                    assertEquals(
+                            "DRAFT",
+                            firstPageItem(request(HttpMethod.GET, path, lead, null)).get("status"));
+                    draft.put(
+                            "nodes",
+                            List.of(
+                                    first,
+                                    second,
+                                    Map.of("nodeId", ids.get(2), "form", first.get("form"))));
+                    draft.put("baseVersion", 1);
+                    assertEquals(0, code(request(HttpMethod.PUT, target, lead, draft)));
+                    assertEquals(
+                            40001, code(post(Map.of("baseVersion", 2), target + "/publish", lead)));
+                    draft.put("nodes", List.of(first, second));
+                    assertEquals(40900, code(request(HttpMethod.PUT, target, lead, draft)));
+                    draft.put("baseVersion", 2);
+                    assertEquals(0, code(request(HttpMethod.PUT, target, lead, draft)));
+                    assertEquals(
+                            40400,
+                            code(post(Map.of("baseVersion", 3), target + "/publish", member)));
+                    assertEquals(
+                            "PUBLISHED",
+                            data(post(Map.of("baseVersion", 3), target + "/publish", lead))
+                                    .get("status"));
+                    var publishedPreview =
+                            request(HttpMethod.GET, target + "/preview", member, null);
+                    assertEquals(0, code(publishedPreview));
+                    assertEquals(
+                            "PUBLISHED",
+                            ((Map<?, ?>) data(publishedPreview).get("protocol")).get("status"));
+                    assertEquals(40901, code(request(HttpMethod.PUT, target, lead, draft)));
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "fe_form_version(form_code,version) VALUES(?,2)",
+                            fixture);
+                    insertResearchFormField(prefix, fixture, 2, "f902");
+
+                    root.update(
+                            "UPDATE " + prefix + "fe_form SET current_version=2 WHERE code=?",
+                            fixture);
+                    draft.put("baseVersion", 0);
+                    draft.put(
+                            "nodes",
+                            List.of(
+                                    Map.of(
+                                            "nodeId",
+                                            ids.get(0),
+                                            "form",
+                                            Map.of("formCode", fixture, "formVersion", 2)),
+                                    second));
+                    var next = post(draft, path, lead);
+                    assertEquals(0, code(next));
+                    var visible = request(HttpMethod.GET, path, member, null);
+                    assertEquals(1, data(visible).get("total"));
+                    assertEquals(List.of(first, second), firstPageItem(visible).get("nodes"));
+                    assertEquals(2, data(request(HttpMethod.GET, path, lead, null)).get("total"));
+                    String nextTarget = path + "/" + data(next).get("id");
+                    assertEquals(
+                            0, code(post(Map.of("baseVersion", 1), nextTarget + "/publish", lead)));
+                    var latest = request(HttpMethod.GET, path, member, null);
+                    assertEquals(2, data(latest).get("total"));
+                    assertEquals(draft.get("nodes"), firstPageItem(latest).get("nodes"));
+                    var historical =
+                            request(HttpMethod.GET, path + "?pageNo=2&pageSize=1", member, null);
+                    assertEquals(data(created).get("id"), firstPageItem(historical).get("id"));
+                    assertEquals(List.of(first, second), firstPageItem(historical).get("nodes"));
+
+                    // 原先在这里进入入组场景；现在只把入组场景需要的东西交给共享状态
+                    f.protocolA = data(created).get("id");
+                    f.node = ids.getFirst();
+                    f.draft = draft;
+                });
+    }
+
+    /** 场景 4：两个项目共用同族计划、并发入组、跨项目 40400。 */
+    @Test
+    @Order(13)
+    void research04_enrollIntoTwoProjects() {
+        forEachFlow(
+                "场景 4 研究入组",
+                f -> {
+                    String schema = f.schema;
+                    String code = researchProjectCode;
+                    String projectA = f.projectId;
+                    String admin = f.admin;
+                    String doctor = f.doctor;
+                    Object protocolA = f.protocolA;
+                    Map<String, Object> draft = f.draft;
+                    long plan = f.plan;
+                    String node = f.node;
+                    String prefix = schema + ".";
+                    String projects = "/api/hospital/research/projects";
+                    long lead =
+                            root.queryForObject(
+                                    "SELECT id FROM "
+                                            + prefix
+                                            + "sys_user WHERE username='nurse.demo'",
+                                    Long.class);
+                    var projectResult =
+                            post(
+                                    Map.of(
+                                            "code",
+                                            "RS06-" + code,
+                                            "name",
+                                            "第二研究（示例）",
+                                            "leadUserId",
+                                            String.valueOf(lead)),
+                                    projects,
+                                    admin);
+                    assertEquals(0, code(projectResult));
+                    String projectB = data(projectResult).get("id").toString();
+                    String b = projects + "/" + projectB;
+
+                    f.projectB = projectB;
+                    String a = projects + "/" + projectA + "/enrollments";
+                    String marker = "RS06-" + code;
+                    var cipher =
+                            com.crdp.framework.tenant.TenantContext.callAsTenant(
+                                    schema.endsWith("demoa") ? TENANT_A : TENANT_B,
+                                    schema.substring(2),
+                                    () ->
+                                            List.of(
+                                                    crypto.encrypt("pt-patient-mrn", "研究病案（示例）"),
+                                                    crypto.encrypt("pt-patient-name", "研究患者（示例）")));
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "pt_patient(mrn_cipher,mrn_blind,name_cipher,name_blind,gender,ward_id,surgery_date) VALUES(?,?,?,?,'F',1,CURRENT_DATE)",
+                            cipher.get(0),
+                            marker,
+                            cipher.get(1),
+                            marker);
+                    long patient =
+                            root.queryForObject(
+                                    "SELECT id FROM " + prefix + "pt_patient WHERE mrn_blind=?",
+                                    Long.class,
+                                    marker);
+                    String history = "/api/hospital/research/patients/" + patient + "/enrollments";
+
+                    f.patient = patient;
+                    f.marker = marker;
+                    f.history = history;
+                    var vb = post(draft, b + "/protocols", admin);
+                    Object protocolB = data(vb).get("id");
+                    assertEquals(
+                            0,
+                            code(
+                                    post(
+                                            Map.of("baseVersion", 1),
+                                            b + "/protocols/" + protocolB + "/publish",
+                                            admin)));
+                    Map<String, Object> payload =
+                            Map.of("protocolId", protocolA, "patientId", patient);
+                    assertEquals(
+                            40400,
+                            code(
+                                    post(
+                                            Map.of("protocolId", protocolB, "patientId", patient),
+                                            a,
+                                            admin)));
+                    assertEquals(
+                            40400,
+                            code(
+                                    post(
+                                            Map.of(
+                                                    "protocolId",
+                                                    protocolA,
+                                                    "patientId",
+                                                    Long.MAX_VALUE),
+                                            a,
+                                            admin)));
+                    // 同一患者的普通计划与两个使用同族计划的研究同时存在。
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "fu_enrollment(patient_id,plan_id,plan_code) SELECT ?,id,code FROM "
+                                    + prefix
+                                    + "fu_plan WHERE id=?",
+                            patient,
+                            plan);
+                    var simultaneous =
+                            java.util.concurrent.CompletableFuture.supplyAsync(
+                                    () -> post(payload, a, admin));
+                    var second = post(payload, a, admin);
+                    var first = simultaneous.join();
+                    assertEquals(
+                            java.util.Set.of(0, 40902),
+                            java.util.Set.of(code(first), code(second)));
+                    String a1 = data(code(first) == 0 ? first : second).get("id").toString();
+                    var joinedB =
+                            post(
+                                    Map.of("patientId", patient, "protocolId", protocolB),
+                                    b + "/enrollments",
+                                    admin);
+                    assertEquals(0, code(joinedB));
+                    String baselineA = history + "/" + a1 + "/baseline";
+                    String baselineB = history + "/" + data(joinedB).get("id") + "/baseline";
+
+                    f.a = a;
+                    f.b = b;
+                    f.payload = payload;
+                    f.a1 = a1;
+                    f.joinedB = data(joinedB).get("id").toString();
+                    f.baselineA = baselineA;
+                    f.baselineB = baselineB;
+                });
+    }
+
+    /** 场景 5：两次入组的基线互相隔离、锁定、正式保存、版本冲突。 */
+    @Test
+    @Order(14)
+    void research05_baseline() {
+        forEachFlow(
+                "场景 5 研究基线",
+                f -> verifyResearchBaseline(f.baselineA, f.baselineB, f.admin, f.doctor));
+    }
+
+    /** 场景 6：退出与再入组、任务排期与逾期事件、普通入组隔离、院内范围与项目授权同时生效。 */
+    @Test
+    @Order(15)
+    void research06_enrollmentSchedulingAndScope() {
+        forEachFlow(
+                "场景 6 入组排期与范围",
+                f -> {
+                    String schema = f.schema;
+                    String prefix = f.prefix;
+                    String admin = f.admin;
+                    String doctor = f.doctor;
+                    long patient = f.patient;
+                    String history = f.history;
+                    String projectA = f.projectId;
+                    String projectB = f.projectB;
+                    String a = f.a;
+                    String b = f.b;
+                    String baselineA = f.baselineA;
+                    String baselineB = f.baselineB;
+                    String a1 = f.a1;
+                    String marker = f.marker;
+                    String node = f.node;
+                    long plan = f.plan;
+                    Map<String, Object> payload = f.payload;
+                    String projects = "/api/hospital/research/projects";
+
+                    assertEquals(
+                            2, data(request(HttpMethod.GET, history, admin, null)).get("total"));
+                    assertEquals(
+                            1,
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM "
+                                            + prefix
+                                            + "fu_legacy_enrollment WHERE patient_id=?",
+                                    Integer.class,
+                                    patient));
+                    assertEquals(
+                            6,
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM "
+                                            + prefix
+                                            + "fu_task WHERE patient_id=? AND research_project_id IS NOT NULL",
+                                    Integer.class,
+                                    patient));
+                    assertEquals(
+                            0,
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM "
+                                            + prefix
+                                            + "fu_legacy_task WHERE patient_id=?",
+                                    Integer.class,
+                                    patient));
+                    assertEquals(
+                            List.of(1, 2),
+                            root.queryForList(
+                                    "SELECT form_version FROM "
+                                            + prefix
+                                            + "fu_task WHERE patient_id=? AND node_id=? ORDER BY id",
+                                    Integer.class,
+                                    patient,
+                                    node));
+                    assertEquals(
+                            2,
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM "
+                                            + prefix
+                                            + "fu_task WHERE patient_id=? AND task_type='REMINDER' AND form_code IS NULL AND form_version IS NULL",
+                                    Integer.class,
+                                    patient));
+                    assertEquals(
+                            40400,
+                            code(
+                                    post(
+                                            Map.of("baseVersion", 1),
+                                            b + "/enrollments/" + a1 + "/exit",
+                                            admin)));
+                    assertEquals(
+                            40900,
+                            code(post(Map.of("baseVersion", 2), a + "/" + a1 + "/exit", admin)));
+                    assertEquals(
+                            "EXITED",
+                            data(post(Map.of("baseVersion", 1), a + "/" + a1 + "/exit", admin))
+                                    .get("status"));
+                    assertEquals(
+                            List.of(
+                                    "PENDING",
+                                    "PENDING",
+                                    "PENDING",
+                                    "TERMINATED",
+                                    "TERMINATED",
+                                    "TERMINATED"),
+                            root.queryForList(
+                                    "SELECT status FROM "
+                                            + prefix
+                                            + "fu_task WHERE patient_id=? ORDER BY status",
+                                    String.class,
+                                    patient));
+                    java.time.LocalDate today =
+                            com.crdp.followup.plan.domain.PlanDateCalculator.businessToday(
+                                    java.time.Instant.now());
+                    root.update(
+                            "UPDATE " + prefix + "pt_patient SET surgery_date=? WHERE id=?",
+                            today.minusDays(1),
+                            patient);
+                    for (int attempt = 0; attempt < 2; attempt++) {
+                        assertTrue(
+                                researchScheduling.runForDate(today).stream()
+                                        .allMatch(com.crdp.framework.job.TenantJobResult::success));
+                        assertEquals(
+                                3,
+                                root.queryForObject(
+                                        "SELECT COUNT(*) FROM "
+                                                + prefix
+                                                + "fu_task WHERE patient_id=? AND research_project_id=? AND plan_date=?",
+                                        Integer.class,
+                                        patient,
+                                        projectB,
+                                        today.minusDays(1)));
+                        assertEquals(
+                                3,
+                                root.queryForObject(
+                                        "SELECT COUNT(*) FROM "
+                                                + prefix
+                                                + "fu_task WHERE patient_id=? AND research_project_id=? AND plan_date=?",
+                                        Integer.class,
+                                        patient,
+                                        projectA,
+                                        today));
+                    }
+                    assertTrue(
+                            root.queryForObject(
+                                            "SELECT COUNT(*) FROM "
+                                                    + prefix
+                                                    + "sys_outbox "
+                                                    + "WHERE event_type='ResearchTaskOverdue' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.taskId')) AS UNSIGNED) IN "
+                                                    + "(SELECT id FROM "
+                                                    + prefix
+                                                    + "fu_task WHERE patient_id=? AND research_project_id=?)",
+                                            Integer.class,
+                                            patient,
+                                            projectB)
+                                    > 0,
+                            "过期的研究采集任务产生逾期事件");
+                    root.update(
+                            "UPDATE " + prefix + "pt_patient SET surgery_date=? WHERE id=?",
+                            today,
+                            patient);
+                    String optionsPath =
+                            "/api/hospital/research/patients/" + patient + "/enrollment-options";
+                    var available = request(HttpMethod.GET, optionsPath, admin, null);
+                    assertEquals(0, code(available));
+                    assertTrue(
+                            dataItems(available).stream()
+                                    .anyMatch(item -> projectA.equals(item.get("projectId"))));
+                    assertFalse(
+                            dataItems(available).stream()
+                                    .anyMatch(item -> projectB.equals(item.get("projectId"))));
+                    assertEquals(40300, code(request(HttpMethod.GET, optionsPath, doctor, null)));
+                    var rejoined = post(payload, a, admin);
+                    assertEquals(0, code(rejoined));
+                    assertFalse(a1.equals(data(rejoined).get("id")));
+                    assertTrue(data(rejoined).get("projectName") instanceof String);
+                    assertFalse(
+                            dataItems(request(HttpMethod.GET, optionsPath, admin, null)).stream()
+                                    .anyMatch(item -> projectA.equals(item.get("projectId"))));
+
+                    assertEquals(
+                            40901,
+                            code(
+                                    request(
+                                            HttpMethod.PUT,
+                                            baselineA + "/sections/case/draft",
+                                            admin,
+                                            Map.of(
+                                                    "baseVersion",
+                                                    1,
+                                                    "changes",
+                                                    Map.of("f034", "结束后（示例）")))));
+                    assertEquals(
+                            null,
+                            baselineValue(
+                                    request(
+                                            HttpMethod.GET,
+                                            history + "/" + data(rejoined).get("id") + "/baseline",
+                                            admin,
+                                            null)));
+
+                    assertEquals(
+                            3, data(request(HttpMethod.GET, history, admin, null)).get("total"));
+                    assertEquals(40300, code(request(HttpMethod.GET, history, doctor, null)));
+                    long role =
+                            root.queryForObject(
+                                    "SELECT id FROM "
+                                            + prefix
+                                            + "sys_role WHERE code='FOLLOWUP_DOCTOR'",
+                                    Long.class);
+                    root.update(
+                            "INSERT INTO "
+                                    + prefix
+                                    + "sys_role_menu(role_id,menu_id) VALUES(?,9606),(?,9609),(?,9612)",
+                            role,
+                            role,
+                            role);
+                    try {
+                        String scopedDoctor =
+                                loginHospital2(schema.substring(2), "doctor.demo", DEMO_PASSWORD);
+                        assertEquals(
+                                0, code(request(HttpMethod.GET, baselineA, scopedDoctor, null)));
+                        assertEquals(
+                                40400,
+                                code(request(HttpMethod.GET, baselineB, scopedDoctor, null)));
+                        String recordsA = baselineA.replace("/baseline", "/records");
+                        String recordsB = baselineB.replace("/baseline", "/records");
+                        assertEquals(
+                                0, code(request(HttpMethod.GET, recordsA, scopedDoctor, null)));
+                        assertEquals(
+                                40400, code(request(HttpMethod.GET, recordsB, scopedDoctor, null)));
+
+                        assertEquals(
+                                40300,
+                                code(
+                                        request(
+                                                HttpMethod.GET,
+                                                recordsA.replace("/records", "/contacts"),
+                                                scopedDoctor,
+                                                null)));
+                        assertEquals(
+                                40300,
+                                code(
+                                        request(
+                                                HttpMethod.GET,
+                                                projects + "/" + projectA + "/imports/1",
+                                                scopedDoctor,
+                                                null)));
+
+                        var scopedHistory = request(HttpMethod.GET, history, scopedDoctor, null);
+                        assertEquals(0, code(scopedHistory));
+                        assertEquals(2, data(scopedHistory).get("total"));
+                        assertEquals(projectA, firstPageItem(scopedHistory).get("projectId"));
+                        root.update(
+                                "INSERT INTO "
+                                        + prefix
+                                        + "ward(code,name,status) VALUES(?,'其他病区（示例）','ENABLED')",
+                                marker);
+                        try {
+                            root.update(
+                                    "UPDATE "
+                                            + prefix
+                                            + "pt_patient SET ward_id=(SELECT id FROM "
+                                            + prefix
+                                            + "ward WHERE code=?) WHERE id=?",
+                                    marker,
+                                    patient);
+                            assertEquals(
+                                    40400,
+                                    code(request(HttpMethod.GET, history, scopedDoctor, null)));
+                            assertEquals(
+                                    40400,
+                                    code(request(HttpMethod.GET, baselineA, scopedDoctor, null)));
+                            assertEquals(
+                                    40400,
+                                    code(request(HttpMethod.GET, recordsA, scopedDoctor, null)));
+                        } finally {
+                            root.update(
+                                    "UPDATE " + prefix + "pt_patient SET ward_id=1 WHERE id=?",
+                                    patient);
+                            root.update("DELETE FROM " + prefix + "ward WHERE code=?", marker);
+                        }
+                    } finally {
+                        root.update(
+                                "DELETE FROM "
+                                        + prefix
+                                        + "sys_role_menu WHERE role_id=? AND menu_id IN (9606,9609,9612)",
+                                role);
+                    }
+
+                    assertEquals(
+                            2,
+                            root.queryForObject(
+                                    "SELECT COUNT(*) FROM "
+                                            + prefix
+                                            + "fu_enrollment WHERE plan_id=? AND patient_id=? AND status='ACTIVE' AND research_enrollment_id IS NOT NULL",
+                                    Integer.class,
+                                    plan,
+                                    patient));
+                    assertTrue(
+                            researchScheduling.runForDate(today).stream()
+                                    .allMatch(com.crdp.framework.job.TenantJobResult::success));
+                    f.today = today;
+                    f.rejoined = data(rejoined).get("id").toString();
+                });
+    }
+
+    /** 场景 7：两次在组入组的候选任务；通知按项目授权投递，撤权后旧通知不透露参与事实。 */
+    @Test
+    @Order(16)
+    void research07_candidateTasksAndNotices() {
+        forEachFlow(
+                "场景 7 研究通知",
+                f -> {
+                    String a = f.history + "/" + f.rejoined;
+                    String b = f.history + "/" + f.joinedB;
+                    String token = f.admin;
+                    String node = f.node;
+                    java.time.LocalDate today = f.today;
+                    String prefix = f.prefix;
+                    String day = today.toString();
+                    String query =
+                            "/records/backfill-candidates?nodeId=" + node + "&visitDate=" + day;
+                    var aCandidates = dataItems(request(HttpMethod.GET, a + query, token, null));
+                    var bCandidates = dataItems(request(HttpMethod.GET, b + query, token, null));
+                    assertEquals(1, aCandidates.size());
+                    assertEquals(1, bCandidates.size());
+                    Object aTask = aCandidates.getFirst().get("id");
+                    Object bTask = bCandidates.getFirst().get("id");
+
+                    f.a = a;
+                    f.b = b;
+                    f.day = day;
+                    f.aTask = aTask;
+                    f.bTask = bTask;
+
+                    verifyResearchNotices(a, b, aTask, bTask, prefix, token);
+                });
+    }
+
+    /** 场景 8：任务开记录、草稿、提交、补录、临时任务，以及普通随访入口的隔离。 */
+    @Test
+    @Order(17)
+    void research08_records() {
+        forEachFlow(
+                "场景 8 研究记录",
+                f -> {
+                    String a = f.a;
+                    String b = f.b;
+                    String token = f.admin;
+                    String node = f.node;
+                    String day = f.day;
+                    Object aTask = f.aTask;
+                    Object bTask = f.bTask;
+
+                    assertEquals(
+                            40400,
+                            code(
+                                    post(
+                                            Map.of(
+                                                    "nodeId",
+                                                    node,
+                                                    "visitDate",
+                                                    day,
+                                                    "taskId",
+                                                    aTask),
+                                            b + "/records/backfill",
+                                            token)));
+                    assertEquals(
+                            40400, code(post(Map.of(), b + "/tasks/" + aTask + "/record", token)));
+
+                    var opened = post(Map.of(), a + "/tasks/" + aTask + "/record", token);
+                    assertEquals(0, code(opened));
+                    String recordId = data(opened).get("id").toString();
+                    assertEquals(1, data(opened).get("formVersion"));
+                    assertEquals(
+                            recordId,
+                            data(post(Map.of(), a + "/tasks/" + aTask + "/record", token))
+                                    .get("id"));
+                    assertEquals(
+                            40400,
+                            code(request(HttpMethod.GET, b + "/records/" + recordId, token, null)));
+                    String record = a + "/records/" + recordId;
+                    assertEquals(
+                            40001,
+                            code(
+                                    request(
+                                            HttpMethod.PUT,
+                                            record + "/draft",
+                                            token,
+                                            Map.of(
+                                                    "baseVersion",
+                                                    0,
+                                                    "changes",
+                                                    Map.of("f902", "新版答案（示例）")))));
+                    Map<String, Object> oldAnswer = Map.of("f901", "旧版答案（示例）");
+                    assertEquals(
+                            1,
+                            data(request(
+                                            HttpMethod.PUT,
+                                            record + "/draft",
+                                            token,
+                                            Map.of("baseVersion", 0, "changes", oldAnswer)))
+                                    .get("version"));
+                    assertEquals(
+                            40900,
+                            code(
+                                    request(
+                                            HttpMethod.PUT,
+                                            record + "/draft",
+                                            token,
+                                            Map.of("baseVersion", 0, "changes", oldAnswer))));
+                    Map<String, Object> submission =
+                            Map.of("baseVersion", 1, "visitDate", day, "data", oldAnswer);
+                    var submitted = post(submission, record + "/submit", token);
+                    assertEquals(0, code(submitted));
+                    assertEquals(
+                            data(submitted).get("record"),
+                            data(post(submission, record + "/submit", token)).get("record"));
+                    var detail = data(request(HttpMethod.GET, record, token, null));
+                    assertEquals(oldAnswer, detail.get("data"));
+                    assertEquals(true, detail.get("active"));
+                    assertTrue(detail.get("projectName") instanceof String);
+                    assertEquals("首次采集（示例）", ((Map<?, ?>) detail.get("record")).get("nodeName"));
+
+                    assertEquals(
+                            "COMPLETED",
+                            ((List<?>)
+                                            data(request(HttpMethod.GET, a + "/tasks", token, null))
+                                                    .get("items"))
+                                    .stream()
+                                            .map(x -> (Map<?, ?>) x)
+                                            .filter(x -> aTask.equals(x.get("id")))
+                                            .findFirst()
+                                            .orElseThrow()
+                                            .get("status"));
+
+                    var backfill =
+                            post(
+                                    Map.of("nodeId", node, "visitDate", day, "taskId", bTask),
+                                    b + "/records/backfill",
+                                    token);
+                    assertEquals(0, code(backfill));
+                    assertEquals(2, data(backfill).get("formVersion"));
+                    assertEquals(bTask, data(backfill).get("taskId"));
+                    String backfillPath = b + "/records/" + data(backfill).get("id");
+                    assertEquals(
+                            null,
+                            data(request(HttpMethod.GET, backfillPath + "/previous", token, null)));
+                    assertEquals(
+                            0,
+                            code(
+                                    post(
+                                            Map.of(
+                                                    "baseVersion",
+                                                    0,
+                                                    "data",
+                                                    Map.of("f902", "本项目补录（示例）")),
+                                            backfillPath + "/submit",
+                                            token)));
+                    var temporary =
+                            post(
+                                    Map.of("nodeId", node, "planDate", day),
+                                    b + "/tasks/temporary",
+                                    token);
+                    assertEquals(0, code(temporary));
+                    assertEquals(2, data(temporary).get("formVersion"));
+                    var extra =
+                            post(
+                                    Map.of(),
+                                    b + "/tasks/" + data(temporary).get("id") + "/record",
+                                    token);
+                    assertEquals(0, code(extra));
+                    assertEquals(
+                            Map.of("f902", "本项目补录（示例）"),
+                            data(request(
+                                            HttpMethod.GET,
+                                            b + "/records/" + data(extra).get("id") + "/previous",
+                                            token,
+                                            null))
+                                    .get("data"));
+                    assertEquals(
+                            40400,
+                            code(
+                                    request(
+                                            HttpMethod.GET,
+                                            "/api/hospital/followup/records/" + recordId,
+                                            token,
+                                            null)));
+
+                    f.record = record;
+                    f.backfillPath = backfillPath;
+                    f.extraRecord = b + "/records/" + data(extra).get("id");
+                    f.form = String.valueOf(data(extra).get("formCode"));
+                });
+    }
+
+    /** 场景 9：研究联系记录与患者级联系资料分开。 */
+    @Test
+    @Order(18)
+    void research09_contacts() {
+        forEachFlow("场景 9 研究联系记录", f -> verifyResearchContacts(f.a, f.b, f.aTask, f.admin));
+    }
+
+    /** 场景 10：研究记录导入的校验、重试与回滚。 */
+    @Test
+    @Order(19)
+    void research10_imports() {
+        forEachFlow(
+                "场景 10 研究记录导入",
+                f -> verifyResearchImports(f.a, f.b, f.node, f.day, f.prefix, f.patient, f.admin));
+    }
+
+    /** 场景 11：两个项目的上次访视值互不可见。 */
+    @Test
+    @Order(20)
+    void research11_comparison() {
+        forEachFlow(
+                "场景 11 研究对比",
+                f ->
+                        verifyResearchComparison(
+                                f.backfillPath, f.extraRecord, f.form, f.prefix, f.admin));
+    }
+
+    /** 场景 12：统计口径、钻取、筛选项与导出；导出是敏感权限，须平台放开后才能授予角色（F5）。 */
+    @Test
+    @Order(21)
+    void research12_statisticsAndExport() {
+        forEachFlow(
+                "场景 12 研究统计与导出",
+                f -> {
+                    try {
+                        // 场景里放开导出权限后管理员重新登录；之后的场景用新会话
+                        f.admin =
+                                verifyResearchStatistics(f.a, f.b, f.prefix, f.patient, f.admin, f);
+                    } finally {
+                        restoreResearchExport(f);
+                    }
+                });
+    }
+
+    /** 场景 13：研究报告与附件按研究隔离，上传、归档、映射、下载都校验授权；入组这一层到此结束。 */
+    @Test
+    @Order(22)
+    void research13_reports() {
+        forEachFlow(
+                "场景 13 研究报告",
+                f -> {
+                    try {
+                        verifyResearchReports(
+                                f.record,
+                                f.extraRecord,
+                                f.admin,
+                                f.prefix,
+                                f.patient,
+                                f.day,
+                                f.form);
+                    } finally {
+                        cleanEnrollmentData(f);
+                    }
+                });
+    }
+
+    /** 场景 14：已存在但用途不同的表单、未发布的版本都不能作为方案基线（原方案场景的尾部）；方案这一层到此结束。 */
+    @Test
+    @Order(23)
+    void research14_protocolBaselineGuard() {
+        forEachFlow(
+                "场景 14 方案基线用途校验",
+                f -> {
+                    String path = f.detail + "/protocols";
+                    String lead = f.doctor;
+                    String member = f.admin;
+                    Map<String, Object> draft = f.draft;
+                    try {
+
+                        // 已存在但用途不同的表单、未发布的版本均不能作为基线。
+                        for (var invalidBaseline :
+                                List.of(
+                                        Map.of("formCode", "C_PROGRAM_FU", "formVersion", 1),
+                                        Map.of("formCode", "A_BASELINE", "formVersion", 999999))) {
+                            draft.put("baseline", invalidBaseline);
+                            var invalid = post(draft, path, lead);
+                            assertEquals(0, code(invalid));
+                            assertEquals(
+                                    40001,
+                                    code(
+                                            post(
+                                                    Map.of("baseVersion", 1),
+                                                    path
+                                                            + "/"
+                                                            + data(invalid).get("id")
+                                                            + "/publish",
+                                                    lead)));
+                        }
+                        assertEquals(
+                                2, data(request(HttpMethod.GET, path, member, null)).get("total"));
+                    } finally {
+                        cleanProtocolFixture(f);
+                    }
+                });
+    }
+
+    /** 场景 15（最后执行，移除成员后其他场景都没法跑）：成员列表、移除成员、访问同步收窄。 */
+    @Test
+    @Order(24)
+    void research15_memberRevokedAccessShrinks() {
+        forEachFlow(
+                "场景 15 移除项目成员",
+                f -> {
+                    String admin = f.admin;
+                    String search = f.search;
+                    String target = f.target;
+                    String doctor = f.doctor;
+                    String detail = f.detail;
+                    try {
+                        assertEquals(
+                                2,
+                                data(request(HttpMethod.GET, detail + "/members", doctor, null))
+                                        .get("total"));
+                        assertEquals(
+                                40400,
+                                code(request(HttpMethod.GET, detail + "/members", admin, null)));
+                        assertEquals(
+                                40900,
+                                code(
+                                        request(
+                                                HttpMethod.DELETE,
+                                                target + "?baseVersion=1",
+                                                doctor,
+                                                null)));
+                        assertEquals(
+                                3,
+                                data(request(
+                                                HttpMethod.DELETE,
+                                                target + "?baseVersion=2",
+                                                doctor,
+                                                null))
+                                        .get("version"));
+                        assertEquals(40400, code(request(HttpMethod.GET, detail, admin, null)));
+                        assertEquals(
+                                0, data(request(HttpMethod.GET, search, admin, null)).get("total"));
+                    } finally {
+                        cleanAccessGrants(f);
+                    }
+                });
+    }
+
+    /** 场景链结束（或中断）后的兜底清理：顺序与原先各层 finally 由内到外一致，一个租户清理失败不影响其余租户。 */
+    @AfterAll
+    void cleanResearchData() {
+        if (FLOWS.isEmpty()) {
+            return;
+        }
+        String platformToken = loginPlatform("platform.admin");
+        String projectCode = researchProjectCode;
+        List<Throwable> failures = new java.util.ArrayList<>();
+        for (ResearchFlow f : FLOWS.values()) {
+            long tenantId = f.tenantId;
+            String schema = f.schema;
+            try {
+                restoreResearchExport(f);
+                cleanEnrollmentData(f);
+                cleanProtocolFixture(f);
+                cleanAccessGrants(f);
+                // 开通场景：关闭模块，删项目成员与项目
                 post(
                         Map.of("reason", "科研试点结束（示例）"),
                         "/api/platform/tenants/" + tenantId + "/modules/research/close",
@@ -748,659 +1949,46 @@ class PlatformTenantModuleMySqlIT {
                                 + ".rs_project WHERE code=?)",
                         projectCode);
                 root.update("DELETE FROM " + schema + ".rs_project WHERE code=?", projectCode);
+            } catch (Throwable ex) {
+                failures.add(ex);
             }
+        }
+        FLOWS.clear();
+        if (!failures.isEmpty()) {
+            AssertionError error = new AssertionError("科研场景链清理失败：" + failures);
+            failures.forEach(error::addSuppressed);
+            throw error;
         }
     }
 
-    /** 同一会话跨授权变更，项目计数与详情必须同步收窄。 */
-    private void verifyProjectAccess(
-            String tenant,
-            String schema,
-            String projectCode,
-            String admin,
-            String path,
-            String projectId,
-            long doctorId) {
-        String detail = path + "/" + projectId;
-        String search = path + "?keyword=" + projectCode;
-        String doctor = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
-        assertEquals(40300, code(request(HttpMethod.GET, detail, doctor, null)));
-        assertEquals(40300, code(request(HttpMethod.GET, detail + "/protocols", doctor, null)));
-        long role =
-                root.queryForObject(
-                        "SELECT id FROM " + schema + ".sys_role WHERE code='FOLLOWUP_DOCTOR'",
-                        Long.class);
-        long nurse =
-                root.queryForObject(
-                        "SELECT id FROM " + schema + ".sys_user WHERE username='nurse.demo'",
-                        Long.class);
-        String target = detail + "/members/" + nurse;
-        try {
-            root.update(
-                    "INSERT INTO "
-                            + schema
-                            + ".sys_role_menu(role_id,menu_id) VALUES(?,9600),(?,9602),(?,9603),(?,9604),(?,9605)",
-                    role,
-                    role,
-                    role,
-                    role,
-                    role);
-            doctor = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
-            assertEquals(0, code(request(HttpMethod.GET, detail, doctor, null)));
-            assertEquals(1, data(request(HttpMethod.GET, search, doctor, null)).get("total"));
-            assertEquals(0, data(request(HttpMethod.GET, search, admin, null)).get("total"));
-            assertEquals(40400, code(request(HttpMethod.GET, detail, admin, null)));
-            assertEquals(
-                    40400, code(request(HttpMethod.PUT, target, admin, Map.of("baseVersion", 1))));
-            assertEquals(
-                    40901,
-                    code(
-                            request(
-                                    HttpMethod.DELETE,
-                                    detail + "/members/" + doctorId + "?baseVersion=1",
-                                    doctor,
-                                    null)));
-            assertEquals(
-                    40001, code(request(HttpMethod.PUT, target, doctor, Map.of("baseVersion", 0))));
-            assertEquals(
-                    2,
-                    data(request(HttpMethod.PUT, target, doctor, Map.of("baseVersion", 1)))
-                            .get("version"));
-            assertEquals(0, code(request(HttpMethod.GET, detail, admin, null)));
-            verifyProtocolVersions(
-                    schema, projectCode, projectId, detail + "/protocols", doctor, admin);
-            assertEquals(
-                    2,
-                    data(request(HttpMethod.GET, detail + "/members", doctor, null)).get("total"));
-            assertEquals(40400, code(request(HttpMethod.GET, detail + "/members", admin, null)));
-            assertEquals(
-                    40900,
-                    code(request(HttpMethod.DELETE, target + "?baseVersion=1", doctor, null)));
-            assertEquals(
-                    3,
-                    data(request(HttpMethod.DELETE, target + "?baseVersion=2", doctor, null))
-                            .get("version"));
-            assertEquals(40400, code(request(HttpMethod.GET, detail, admin, null)));
-            assertEquals(0, data(request(HttpMethod.GET, search, admin, null)).get("total"));
-        } finally {
-            root.update(
-                    "DELETE FROM "
-                            + schema
-                            + ".sys_role_menu WHERE role_id=? AND menu_id IN (9600,9602,9603,9604,9605)",
-                    role);
+    /** 收回场景 12 里平台放开的「导出研究统计」（F5）；保存时平台会自动收回各角色对它的授权。 */
+    private void restoreResearchExport(ResearchFlow f) {
+        if (!f.exportReleased) {
+            return;
         }
+        request(
+                HttpMethod.PUT,
+                "/api/platform/tenants/" + f.tenantId + "/scope",
+                loginPlatform("platform.admin"),
+                Map.of(
+                        "assignableMenuIds",
+                        f.assignableBefore,
+                        "sensitiveReasons",
+                        Map.of(),
+                        "reason",
+                        "收回研究统计导出（示例）"));
+        platform.update(
+                "DELETE FROM plt_scope_log WHERE tenant_id=? AND id>?",
+                f.tenantId,
+                f.scopeLogMaxId);
+        f.exportReleased = false;
     }
 
-    private static Map<?, ?> firstPageItem(Map<?, ?> response) {
-        return (Map<?, ?>) ((List<?>) data(response).get("items")).getFirst();
-    }
-
-    private void verifyProtocolVersions(
-            String schema, String code, String projectId, String path, String lead, String member) {
-        String prefix = schema + ".";
-        String fixture = "RS05-" + code;
-        root.update(
-                "INSERT INTO "
-                        + prefix
-                        + "fu_plan(code,name,version,status,start_date_field) VALUES(?,'研究计划（示例）',1,'PUBLISHED','SURGERY_DATE')",
-                fixture);
-        long plan =
-                root.queryForObject(
-                        "SELECT id FROM " + prefix + "fu_plan WHERE code=?", Long.class, fixture);
-        try {
-            root.update(
-                    "INSERT INTO "
-                            + prefix
-                            + "fu_plan_node(plan_id,node_type,name,repeat_mode,repeat_count) VALUES(?,'SUBPLAN','科研子计划（示例）','FIXED',1)",
-                    plan);
-            long parent =
-                    root.queryForObject(
-                            "SELECT id FROM " + prefix + "fu_plan_node WHERE plan_id=?",
-                            Long.class,
-                            plan);
-            root.update(
-                    "INSERT INTO "
-                            + prefix
-                            + "fu_plan_node(plan_id,parent_id,node_type,name,task_type) VALUES(? ,?,'NODE','首次采集（示例）','FORM'),(?,?,'NODE','第二采集（示例）','FORM'),(?,?,'NODE','提醒（示例）','REMINDER')",
-                    plan,
-                    parent,
-                    plan,
-                    parent,
-                    plan,
-                    parent);
-            List<String> ids =
-                    root.queryForList(
-                            "SELECT id FROM "
-                                    + prefix
-                                    + "fu_plan_node WHERE plan_id=? AND node_type='NODE' ORDER BY id",
-                            String.class,
-                            plan);
-            root.update(
-                    "INSERT INTO "
-                            + prefix
-                            + "fe_form(code,name,usage_type) VALUES(?,'随访表（示例）','FOLLOWUP')",
-                    fixture);
-            root.update(
-                    "INSERT INTO " + prefix + "fe_form_version(form_code,version) VALUES(?,1)",
-                    fixture);
-            insertResearchFormField(prefix, fixture, 1, "f901");
-
-            Map<String, Object> first =
-                    Map.of(
-                            "nodeId",
-                            ids.get(0),
-                            "form",
-                            Map.of("formCode", fixture, "formVersion", 1));
-            Map<String, Object> second =
-                    Map.of(
-                            "nodeId",
-                            ids.get(1),
-                            "form",
-                            Map.of("formCode", "C_PROGRAM_FU", "formVersion", 1));
-            Map<String, Object> draft =
-                    new java.util.HashMap<>(
-                            Map.of(
-                                    "planId",
-                                    String.valueOf(plan),
-                                    "baseline",
-                                    Map.of("formCode", "A_BASELINE", "formVersion", 1),
-                                    "nodes",
-                                    List.of(first),
-                                    "baseVersion",
-                                    0));
-            assertEquals(40400, code(post(draft, path, member)));
-            Map<String, Object> created = post(draft, path, lead);
-            assertEquals(0, code(created));
-            String target = path + "/" + data(created).get("id");
-            assertEquals(40400, code(request(HttpMethod.GET, path + "/options", member, null)));
-            var options = request(HttpMethod.GET, path + "/options", lead, null);
-            assertEquals(0, code(options));
-            assertTrue(hasResearchOption(options, "plans", "id", Long.toString(plan)));
-            assertTrue(hasResearchOption(options, "nodes", "id", ids.get(2)));
-            assertTrue(hasResearchOption(options, "forms", "formCode", fixture));
-            assertEquals(40400, code(request(HttpMethod.GET, target + "/preview", member, null)));
-            var draftPreview = request(HttpMethod.GET, target + "/preview", lead, null);
-            assertEquals(0, code(draftPreview));
-            assertEquals(3, ((List<?>) data(draftPreview).get("nodes")).size());
-            assertEquals(
-                    "REMINDER",
-                    ((Map<?, ?>) ((List<?>) data(draftPreview).get("nodes")).getLast())
-                            .get("taskType"));
-            assertEquals(0, data(request(HttpMethod.GET, path, member, null)).get("total"));
-            assertEquals(40001, code(post(Map.of("baseVersion", 1), target + "/publish", lead)));
-            assertEquals(
-                    "DRAFT",
-                    firstPageItem(request(HttpMethod.GET, path, lead, null)).get("status"));
-            draft.put(
-                    "nodes",
-                    List.of(
-                            first,
-                            second,
-                            Map.of("nodeId", ids.get(2), "form", first.get("form"))));
-            draft.put("baseVersion", 1);
-            assertEquals(0, code(request(HttpMethod.PUT, target, lead, draft)));
-            assertEquals(40001, code(post(Map.of("baseVersion", 2), target + "/publish", lead)));
-            draft.put("nodes", List.of(first, second));
-            assertEquals(40900, code(request(HttpMethod.PUT, target, lead, draft)));
-            draft.put("baseVersion", 2);
-            assertEquals(0, code(request(HttpMethod.PUT, target, lead, draft)));
-            assertEquals(40400, code(post(Map.of("baseVersion", 3), target + "/publish", member)));
-            assertEquals(
-                    "PUBLISHED",
-                    data(post(Map.of("baseVersion", 3), target + "/publish", lead)).get("status"));
-            var publishedPreview = request(HttpMethod.GET, target + "/preview", member, null);
-            assertEquals(0, code(publishedPreview));
-            assertEquals(
-                    "PUBLISHED",
-                    ((Map<?, ?>) data(publishedPreview).get("protocol")).get("status"));
-            assertEquals(40901, code(request(HttpMethod.PUT, target, lead, draft)));
-            root.update(
-                    "INSERT INTO " + prefix + "fe_form_version(form_code,version) VALUES(?,2)",
-                    fixture);
-            insertResearchFormField(prefix, fixture, 2, "f902");
-
-            root.update("UPDATE " + prefix + "fe_form SET current_version=2 WHERE code=?", fixture);
-            draft.put("baseVersion", 0);
-            draft.put(
-                    "nodes",
-                    List.of(
-                            Map.of(
-                                    "nodeId",
-                                    ids.get(0),
-                                    "form",
-                                    Map.of("formCode", fixture, "formVersion", 2)),
-                            second));
-            var next = post(draft, path, lead);
-            assertEquals(0, code(next));
-            var visible = request(HttpMethod.GET, path, member, null);
-            assertEquals(1, data(visible).get("total"));
-            assertEquals(List.of(first, second), firstPageItem(visible).get("nodes"));
-            assertEquals(2, data(request(HttpMethod.GET, path, lead, null)).get("total"));
-            String nextTarget = path + "/" + data(next).get("id");
-            assertEquals(0, code(post(Map.of("baseVersion", 1), nextTarget + "/publish", lead)));
-            var latest = request(HttpMethod.GET, path, member, null);
-            assertEquals(2, data(latest).get("total"));
-            assertEquals(draft.get("nodes"), firstPageItem(latest).get("nodes"));
-            var historical = request(HttpMethod.GET, path + "?pageNo=2&pageSize=1", member, null);
-            assertEquals(data(created).get("id"), firstPageItem(historical).get("id"));
-            assertEquals(List.of(first, second), firstPageItem(historical).get("nodes"));
-
-            verifyResearchEnrollment(
-                    schema,
-                    code,
-                    projectId,
-                    member,
-                    lead,
-                    data(created).get("id"),
-                    draft,
-                    plan,
-                    ids.getFirst());
-
-            // 已存在但用途不同的表单、未发布的版本均不能作为基线。
-            for (var invalidBaseline :
-                    List.of(
-                            Map.of("formCode", "C_PROGRAM_FU", "formVersion", 1),
-                            Map.of("formCode", "A_BASELINE", "formVersion", 999999))) {
-                draft.put("baseline", invalidBaseline);
-                var invalid = post(draft, path, lead);
-                assertEquals(0, code(invalid));
-                assertEquals(
-                        40001,
-                        code(
-                                post(
-                                        Map.of("baseVersion", 1),
-                                        path + "/" + data(invalid).get("id") + "/publish",
-                                        lead)));
-            }
-            assertEquals(2, data(request(HttpMethod.GET, path, member, null)).get("total"));
-        } finally {
-            root.update("DELETE FROM " + prefix + "rs_protocol WHERE project_id=?", projectId);
-            root.update("DELETE FROM " + prefix + "fu_plan_node WHERE plan_id=?", plan);
-            root.update("DELETE FROM " + prefix + "fu_plan WHERE id=?", plan);
-            root.update(
-                    "DELETE FROM " + prefix + "fe_form_version_field WHERE form_code=?", fixture);
-            root.update("DELETE FROM " + prefix + "fe_form_version WHERE form_code=?", fixture);
-            root.update("DELETE FROM " + prefix + "fe_form WHERE code=?", fixture);
-        }
-    }
-
-    /** 两项目引用同一计划，验证并发入组、退出、历史以及普通随访路径的隔离。 */
-    private boolean hasResearchOption(
-            Map<String, Object> result, String group, String key, String value) {
-        return ((List<?>) data(result).get(group))
-                .stream()
-                        .map(item -> (Map<?, ?>) item)
-                        .anyMatch(item -> value.equals(item.get(key)));
-    }
-
-    private void insertResearchFormField(String prefix, String form, int version, String key) {
-        root.update(
-                "INSERT INTO "
-                        + prefix
-                        + "fe_form_version_field(version_id,form_code,version,field_key,field_code,label,category_key,type) SELECT id,form_code,version,?,?,'研究问题（示例）','main','text' FROM "
-                        + prefix
-                        + "fe_form_version WHERE form_code=? AND version=?",
-                key,
-                key,
-                form,
-                version);
-    }
-
-    private void verifyResearchEnrollment(
-            String schema,
-            String code,
-            String projectA,
-            String admin,
-            String doctor,
-            Object protocolA,
-            Map<String, Object> draft,
-            long plan,
-            String node) {
-        String prefix = schema + ".";
-        String projects = "/api/hospital/research/projects";
-        long lead =
-                root.queryForObject(
-                        "SELECT id FROM " + prefix + "sys_user WHERE username='nurse.demo'",
-                        Long.class);
-        var projectResult =
-                post(
-                        Map.of(
-                                "code",
-                                "RS06-" + code,
-                                "name",
-                                "第二研究（示例）",
-                                "leadUserId",
-                                String.valueOf(lead)),
-                        projects,
-                        admin);
-        assertEquals(0, code(projectResult));
-        String projectB = data(projectResult).get("id").toString();
-        String b = projects + "/" + projectB;
-        String a = projects + "/" + projectA + "/enrollments";
-        String marker = "RS06-" + code;
-        var cipher =
-                com.crdp.framework.tenant.TenantContext.callAsTenant(
-                        schema.endsWith("demoa") ? TENANT_A : TENANT_B,
-                        schema.substring(2),
-                        () ->
-                                List.of(
-                                        crypto.encrypt("pt-patient-mrn", "研究病案（示例）"),
-                                        crypto.encrypt("pt-patient-name", "研究患者（示例）")));
-        root.update(
-                "INSERT INTO "
-                        + prefix
-                        + "pt_patient(mrn_cipher,mrn_blind,name_cipher,name_blind,gender,ward_id,surgery_date) VALUES(?,?,?,?,'F',1,CURRENT_DATE)",
-                cipher.get(0),
-                marker,
-                cipher.get(1),
-                marker);
-        long patient =
-                root.queryForObject(
-                        "SELECT id FROM " + prefix + "pt_patient WHERE mrn_blind=?",
-                        Long.class,
-                        marker);
-        String history = "/api/hospital/research/patients/" + patient + "/enrollments";
-        try {
-            var vb = post(draft, b + "/protocols", admin);
-            Object protocolB = data(vb).get("id");
-            assertEquals(
-                    0,
-                    code(
-                            post(
-                                    Map.of("baseVersion", 1),
-                                    b + "/protocols/" + protocolB + "/publish",
-                                    admin)));
-            Map<String, Object> payload = Map.of("protocolId", protocolA, "patientId", patient);
-            assertEquals(
-                    40400,
-                    code(post(Map.of("protocolId", protocolB, "patientId", patient), a, admin)));
-            assertEquals(
-                    40400,
-                    code(
-                            post(
-                                    Map.of("protocolId", protocolA, "patientId", Long.MAX_VALUE),
-                                    a,
-                                    admin)));
-            // 同一患者的普通计划与两个使用同族计划的研究同时存在。
-            root.update(
-                    "INSERT INTO "
-                            + prefix
-                            + "fu_enrollment(patient_id,plan_id,plan_code) SELECT ?,id,code FROM "
-                            + prefix
-                            + "fu_plan WHERE id=?",
-                    patient,
-                    plan);
-            var simultaneous =
-                    java.util.concurrent.CompletableFuture.supplyAsync(
-                            () -> post(payload, a, admin));
-            var second = post(payload, a, admin);
-            var first = simultaneous.join();
-            assertEquals(java.util.Set.of(0, 40902), java.util.Set.of(code(first), code(second)));
-            String a1 = data(code(first) == 0 ? first : second).get("id").toString();
-            var joinedB =
-                    post(
-                            Map.of("patientId", patient, "protocolId", protocolB),
-                            b + "/enrollments",
-                            admin);
-            assertEquals(0, code(joinedB));
-            String baselineA = history + "/" + a1 + "/baseline";
-            String baselineB = history + "/" + data(joinedB).get("id") + "/baseline";
-            verifyResearchBaseline(baselineA, baselineB, admin, doctor);
-
-            assertEquals(2, data(request(HttpMethod.GET, history, admin, null)).get("total"));
-            assertEquals(
-                    1,
-                    root.queryForObject(
-                            "SELECT COUNT(*) FROM "
-                                    + prefix
-                                    + "fu_legacy_enrollment WHERE patient_id=?",
-                            Integer.class,
-                            patient));
-            assertEquals(
-                    6,
-                    root.queryForObject(
-                            "SELECT COUNT(*) FROM "
-                                    + prefix
-                                    + "fu_task WHERE patient_id=? AND research_project_id IS NOT NULL",
-                            Integer.class,
-                            patient));
-            assertEquals(
-                    0,
-                    root.queryForObject(
-                            "SELECT COUNT(*) FROM " + prefix + "fu_legacy_task WHERE patient_id=?",
-                            Integer.class,
-                            patient));
-            assertEquals(
-                    List.of(1, 2),
-                    root.queryForList(
-                            "SELECT form_version FROM "
-                                    + prefix
-                                    + "fu_task WHERE patient_id=? AND node_id=? ORDER BY id",
-                            Integer.class,
-                            patient,
-                            node));
-            assertEquals(
-                    2,
-                    root.queryForObject(
-                            "SELECT COUNT(*) FROM "
-                                    + prefix
-                                    + "fu_task WHERE patient_id=? AND task_type='REMINDER' AND form_code IS NULL AND form_version IS NULL",
-                            Integer.class,
-                            patient));
-            assertEquals(
-                    40400,
-                    code(
-                            post(
-                                    Map.of("baseVersion", 1),
-                                    b + "/enrollments/" + a1 + "/exit",
-                                    admin)));
-            assertEquals(
-                    40900, code(post(Map.of("baseVersion", 2), a + "/" + a1 + "/exit", admin)));
-            assertEquals(
-                    "EXITED",
-                    data(post(Map.of("baseVersion", 1), a + "/" + a1 + "/exit", admin))
-                            .get("status"));
-            assertEquals(
-                    List.of(
-                            "PENDING",
-                            "PENDING",
-                            "PENDING",
-                            "TERMINATED",
-                            "TERMINATED",
-                            "TERMINATED"),
-                    root.queryForList(
-                            "SELECT status FROM "
-                                    + prefix
-                                    + "fu_task WHERE patient_id=? ORDER BY status",
-                            String.class,
-                            patient));
-            java.time.LocalDate today =
-                    com.crdp.followup.plan.domain.PlanDateCalculator.businessToday(
-                            java.time.Instant.now());
-            root.update(
-                    "UPDATE " + prefix + "pt_patient SET surgery_date=? WHERE id=?",
-                    today.minusDays(1),
-                    patient);
-            for (int attempt = 0; attempt < 2; attempt++) {
-                assertTrue(
-                        researchScheduling.runForDate(today).stream()
-                                .allMatch(com.crdp.framework.job.TenantJobResult::success));
-                assertEquals(
-                        3,
-                        root.queryForObject(
-                                "SELECT COUNT(*) FROM "
-                                        + prefix
-                                        + "fu_task WHERE patient_id=? AND research_project_id=? AND plan_date=?",
-                                Integer.class,
-                                patient,
-                                projectB,
-                                today.minusDays(1)));
-                assertEquals(
-                        3,
-                        root.queryForObject(
-                                "SELECT COUNT(*) FROM "
-                                        + prefix
-                                        + "fu_task WHERE patient_id=? AND research_project_id=? AND plan_date=?",
-                                Integer.class,
-                                patient,
-                                projectA,
-                                today));
-            }
-            assertTrue(
-                    root.queryForObject(
-                                    "SELECT COUNT(*) FROM "
-                                            + prefix
-                                            + "sys_outbox "
-                                            + "WHERE event_type='ResearchTaskOverdue' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.taskId')) AS UNSIGNED) IN "
-                                            + "(SELECT id FROM "
-                                            + prefix
-                                            + "fu_task WHERE patient_id=? AND research_project_id=?)",
-                                    Integer.class,
-                                    patient,
-                                    projectB)
-                            > 0,
-                    "过期的研究采集任务产生逾期事件");
-            root.update(
-                    "UPDATE " + prefix + "pt_patient SET surgery_date=? WHERE id=?",
-                    today,
-                    patient);
-            String optionsPath =
-                    "/api/hospital/research/patients/" + patient + "/enrollment-options";
-            var available = request(HttpMethod.GET, optionsPath, admin, null);
-            assertEquals(0, code(available));
-            assertTrue(
-                    dataItems(available).stream()
-                            .anyMatch(item -> projectA.equals(item.get("projectId"))));
-            assertFalse(
-                    dataItems(available).stream()
-                            .anyMatch(item -> projectB.equals(item.get("projectId"))));
-            assertEquals(40300, code(request(HttpMethod.GET, optionsPath, doctor, null)));
-            var rejoined = post(payload, a, admin);
-            assertEquals(0, code(rejoined));
-            assertFalse(a1.equals(data(rejoined).get("id")));
-            assertTrue(data(rejoined).get("projectName") instanceof String);
-            assertFalse(
-                    dataItems(request(HttpMethod.GET, optionsPath, admin, null)).stream()
-                            .anyMatch(item -> projectA.equals(item.get("projectId"))));
-
-            assertEquals(
-                    40901,
-                    code(
-                            request(
-                                    HttpMethod.PUT,
-                                    baselineA + "/sections/case/draft",
-                                    admin,
-                                    Map.of(
-                                            "baseVersion",
-                                            1,
-                                            "changes",
-                                            Map.of("f034", "结束后（示例）")))));
-            assertEquals(
-                    null,
-                    baselineValue(
-                            request(
-                                    HttpMethod.GET,
-                                    history + "/" + data(rejoined).get("id") + "/baseline",
-                                    admin,
-                                    null)));
-
-            assertEquals(3, data(request(HttpMethod.GET, history, admin, null)).get("total"));
-            assertEquals(40300, code(request(HttpMethod.GET, history, doctor, null)));
-            long role =
-                    root.queryForObject(
-                            "SELECT id FROM " + prefix + "sys_role WHERE code='FOLLOWUP_DOCTOR'",
-                            Long.class);
-            root.update(
-                    "INSERT INTO "
-                            + prefix
-                            + "sys_role_menu(role_id,menu_id) VALUES(?,9606),(?,9609),(?,9612)",
-                    role,
-                    role,
-                    role);
-            try {
-                String scopedDoctor =
-                        loginHospital2(schema.substring(2), "doctor.demo", DEMO_PASSWORD);
-                assertEquals(0, code(request(HttpMethod.GET, baselineA, scopedDoctor, null)));
-                assertEquals(40400, code(request(HttpMethod.GET, baselineB, scopedDoctor, null)));
-                String recordsA = baselineA.replace("/baseline", "/records");
-                String recordsB = baselineB.replace("/baseline", "/records");
-                assertEquals(0, code(request(HttpMethod.GET, recordsA, scopedDoctor, null)));
-                assertEquals(40400, code(request(HttpMethod.GET, recordsB, scopedDoctor, null)));
-
-                assertEquals(
-                        40300,
-                        code(
-                                request(
-                                        HttpMethod.GET,
-                                        recordsA.replace("/records", "/contacts"),
-                                        scopedDoctor,
-                                        null)));
-                assertEquals(
-                        40300,
-                        code(
-                                request(
-                                        HttpMethod.GET,
-                                        projects + "/" + projectA + "/imports/1",
-                                        scopedDoctor,
-                                        null)));
-
-                var scopedHistory = request(HttpMethod.GET, history, scopedDoctor, null);
-                assertEquals(0, code(scopedHistory));
-                assertEquals(2, data(scopedHistory).get("total"));
-                assertEquals(projectA, firstPageItem(scopedHistory).get("projectId"));
-                root.update(
-                        "INSERT INTO "
-                                + prefix
-                                + "ward(code,name,status) VALUES(?,'其他病区（示例）','ENABLED')",
-                        marker);
-                try {
-                    root.update(
-                            "UPDATE "
-                                    + prefix
-                                    + "pt_patient SET ward_id=(SELECT id FROM "
-                                    + prefix
-                                    + "ward WHERE code=?) WHERE id=?",
-                            marker,
-                            patient);
-                    assertEquals(40400, code(request(HttpMethod.GET, history, scopedDoctor, null)));
-                    assertEquals(
-                            40400, code(request(HttpMethod.GET, baselineA, scopedDoctor, null)));
-                    assertEquals(
-                            40400, code(request(HttpMethod.GET, recordsA, scopedDoctor, null)));
-                } finally {
-                    root.update(
-                            "UPDATE " + prefix + "pt_patient SET ward_id=1 WHERE id=?", patient);
-                    root.update("DELETE FROM " + prefix + "ward WHERE code=?", marker);
-                }
-            } finally {
-                root.update(
-                        "DELETE FROM "
-                                + prefix
-                                + "sys_role_menu WHERE role_id=? AND menu_id IN (9606,9609,9612)",
-                        role);
-            }
-
-            assertEquals(
-                    2,
-                    root.queryForObject(
-                            "SELECT COUNT(*) FROM "
-                                    + prefix
-                                    + "fu_enrollment WHERE plan_id=? AND patient_id=? AND status='ACTIVE' AND research_enrollment_id IS NOT NULL",
-                            Integer.class,
-                            plan,
-                            patient));
-            assertTrue(
-                    researchScheduling.runForDate(today).stream()
-                            .allMatch(com.crdp.framework.job.TenantJobResult::success));
-            verifyResearchRecords(
-                    history + "/" + data(rejoined).get("id"),
-                    history + "/" + data(joinedB).get("id"),
-                    admin,
-                    node,
-                    today,
-                    prefix,
-                    patient);
-        } finally {
+    /** 入组这一层产生的数据（原先是 verifyResearchEnrollment 的 finally）：患者与两个项目的全部研究数据。 */
+    private void cleanEnrollmentData(ResearchFlow f) {
+        String prefix = f.prefix;
+        if (f.patient > 0) {
+            long patient = f.patient;
             for (String table :
                     List.of(
                             "rpt_report_file",
@@ -1486,158 +2074,74 @@ class PlatformTenantModuleMySqlIT {
             }
             root.update("DELETE FROM " + prefix + "rs_enrollment WHERE patient_id=?", patient);
             root.update("DELETE FROM " + prefix + "pt_patient WHERE id=?", patient);
+        }
+        if (f.projectB != null) {
+            String projectB = f.projectB;
             root.update("DELETE FROM " + prefix + "rs_protocol WHERE project_id=?", projectB);
             root.update("DELETE FROM " + prefix + "rs_project_member WHERE project_id=?", projectB);
             root.update("DELETE FROM " + prefix + "rs_project WHERE id=?", projectB);
         }
     }
 
-    private void verifyResearchRecords(
-            String a,
-            String b,
-            String token,
-            String node,
-            java.time.LocalDate today,
-            String prefix,
-            long patient) {
-        String day = today.toString();
-        String query = "/records/backfill-candidates?nodeId=" + node + "&visitDate=" + day;
-        var aCandidates = dataItems(request(HttpMethod.GET, a + query, token, null));
-        var bCandidates = dataItems(request(HttpMethod.GET, b + query, token, null));
-        assertEquals(1, aCandidates.size());
-        assertEquals(1, bCandidates.size());
-        Object aTask = aCandidates.getFirst().get("id");
-        Object bTask = bCandidates.getFirst().get("id");
-        verifyResearchNotices(a, b, aTask, bTask, prefix, token);
-
-        assertEquals(
-                40400,
-                code(
-                        post(
-                                Map.of("nodeId", node, "visitDate", day, "taskId", aTask),
-                                b + "/records/backfill",
-                                token)));
-        assertEquals(40400, code(post(Map.of(), b + "/tasks/" + aTask + "/record", token)));
-
-        var opened = post(Map.of(), a + "/tasks/" + aTask + "/record", token);
-        assertEquals(0, code(opened));
-        String recordId = data(opened).get("id").toString();
-        assertEquals(1, data(opened).get("formVersion"));
-        assertEquals(
-                recordId, data(post(Map.of(), a + "/tasks/" + aTask + "/record", token)).get("id"));
-        assertEquals(40400, code(request(HttpMethod.GET, b + "/records/" + recordId, token, null)));
-        String record = a + "/records/" + recordId;
-        assertEquals(
-                40001,
-                code(
-                        request(
-                                HttpMethod.PUT,
-                                record + "/draft",
-                                token,
-                                Map.of("baseVersion", 0, "changes", Map.of("f902", "新版答案（示例）")))));
-        Map<String, Object> oldAnswer = Map.of("f901", "旧版答案（示例）");
-        assertEquals(
-                1,
-                data(request(
-                                HttpMethod.PUT,
-                                record + "/draft",
-                                token,
-                                Map.of("baseVersion", 0, "changes", oldAnswer)))
-                        .get("version"));
-        assertEquals(
-                40900,
-                code(
-                        request(
-                                HttpMethod.PUT,
-                                record + "/draft",
-                                token,
-                                Map.of("baseVersion", 0, "changes", oldAnswer))));
-        Map<String, Object> submission =
-                Map.of("baseVersion", 1, "visitDate", day, "data", oldAnswer);
-        var submitted = post(submission, record + "/submit", token);
-        assertEquals(0, code(submitted));
-        assertEquals(
-                data(submitted).get("record"),
-                data(post(submission, record + "/submit", token)).get("record"));
-        var detail = data(request(HttpMethod.GET, record, token, null));
-        assertEquals(oldAnswer, detail.get("data"));
-        assertEquals(true, detail.get("active"));
-        assertTrue(detail.get("projectName") instanceof String);
-        assertEquals("首次采集（示例）", ((Map<?, ?>) detail.get("record")).get("nodeName"));
-
-        assertEquals(
-                "COMPLETED",
-                ((List<?>) data(request(HttpMethod.GET, a + "/tasks", token, null)).get("items"))
-                        .stream()
-                                .map(x -> (Map<?, ?>) x)
-                                .filter(x -> aTask.equals(x.get("id")))
-                                .findFirst()
-                                .orElseThrow()
-                                .get("status"));
-
-        var backfill =
-                post(
-                        Map.of("nodeId", node, "visitDate", day, "taskId", bTask),
-                        b + "/records/backfill",
-                        token);
-        assertEquals(0, code(backfill));
-        assertEquals(2, data(backfill).get("formVersion"));
-        assertEquals(bTask, data(backfill).get("taskId"));
-        String backfillPath = b + "/records/" + data(backfill).get("id");
-        assertEquals(null, data(request(HttpMethod.GET, backfillPath + "/previous", token, null)));
-        assertEquals(
-                0,
-                code(
-                        post(
-                                Map.of("baseVersion", 0, "data", Map.of("f902", "本项目补录（示例）")),
-                                backfillPath + "/submit",
-                                token)));
-        var temporary =
-                post(Map.of("nodeId", node, "planDate", day), b + "/tasks/temporary", token);
-        assertEquals(0, code(temporary));
-        assertEquals(2, data(temporary).get("formVersion"));
-        var extra = post(Map.of(), b + "/tasks/" + data(temporary).get("id") + "/record", token);
-        assertEquals(0, code(extra));
-        assertEquals(
-                Map.of("f902", "本项目补录（示例）"),
-                data(request(
-                                HttpMethod.GET,
-                                b + "/records/" + data(extra).get("id") + "/previous",
-                                token,
-                                null))
-                        .get("data"));
-        assertEquals(
-                40400,
-                code(
-                        request(
-                                HttpMethod.GET,
-                                "/api/hospital/followup/records/" + recordId,
-                                token,
-                                null)));
-
-        verifyResearchContacts(a, b, aTask, token);
-        verifyResearchImports(a, b, node, day, prefix, patient, token);
-        verifyResearchComparison(
-                backfillPath,
-                b + "/records/" + data(extra).get("id"),
-                String.valueOf(data(extra).get("formCode")),
-                prefix,
-                token);
-
-        verifyResearchStatistics(a, b, prefix, patient, token);
-
-        verifyResearchReports(
-                record,
-                b + "/records/" + data(extra).get("id"),
-                token,
-                prefix,
-                patient,
-                day,
-                String.valueOf(data(extra).get("formCode")));
+    /** 方案这一层的夹具（原先是 verifyProtocolVersions 的 finally）：计划、节点与表单。 */
+    private void cleanProtocolFixture(ResearchFlow f) {
+        if (f.plan <= 0) {
+            return;
+        }
+        long plan = f.plan;
+        String fixture = f.fixture;
+        String prefix = f.prefix;
+        String projectId = f.projectId;
+        root.update("DELETE FROM " + prefix + "rs_protocol WHERE project_id=?", projectId);
+        root.update("DELETE FROM " + prefix + "fu_plan_node WHERE plan_id=?", plan);
+        root.update("DELETE FROM " + prefix + "fu_plan WHERE id=?", plan);
+        root.update("DELETE FROM " + prefix + "fe_form_version_field WHERE form_code=?", fixture);
+        root.update("DELETE FROM " + prefix + "fe_form_version WHERE form_code=?", fixture);
+        root.update("DELETE FROM " + prefix + "fe_form WHERE code=?", fixture);
     }
 
-    private void verifyResearchStatistics(
-            String a, String b, String prefix, long patient, String admin) {
+    /** 项目授权这一层的夹具（原先是 verifyProjectAccess 的 finally）：给医生角色加的菜单授权。 */
+    private void cleanAccessGrants(ResearchFlow f) {
+        if (f.role <= 0) {
+            return;
+        }
+        long role = f.role;
+        String schema = f.schema;
+        root.update(
+                "DELETE FROM "
+                        + schema
+                        + ".sys_role_menu WHERE role_id=? AND menu_id IN (9600,9602,9603,9604,9605)",
+                role);
+    }
+
+    private static Map<?, ?> firstPageItem(Map<?, ?> response) {
+        return (Map<?, ?>) ((List<?>) data(response).get("items")).getFirst();
+    }
+
+    private boolean hasResearchOption(
+            Map<String, Object> result, String group, String key, String value) {
+        return ((List<?>) data(result).get(group))
+                .stream()
+                        .map(item -> (Map<?, ?>) item)
+                        .anyMatch(item -> value.equals(item.get(key)));
+    }
+
+    private void insertResearchFormField(String prefix, String form, int version, String key) {
+        root.update(
+                "INSERT INTO "
+                        + prefix
+                        + "fe_form_version_field(version_id,form_code,version,field_key,field_code,label,category_key,type) SELECT id,form_code,version,?,?,'研究问题（示例）','main','text' FROM "
+                        + prefix
+                        + "fe_form_version WHERE form_code=? AND version=?",
+                key,
+                key,
+                form,
+                version);
+    }
+
+    /** 统计与导出。返回管理员在此场景里重新登录后的会话（放开导出权限后旧会话不带新权限码）。 */
+    private String verifyResearchStatistics(
+            String a, String b, String prefix, long patient, String admin, ResearchFlow flow) {
         String tenant = prefix.substring(2, prefix.length() - 1);
         long aProject = enrollmentProject(a, prefix);
         long bProject = enrollmentProject(b, prefix);
@@ -1699,6 +2203,61 @@ class PlatformTenantModuleMySqlIT {
         String doctor = loginHospital2(tenant, "doctor.demo", DEMO_PASSWORD);
         assertEquals(40300, code(request(HttpMethod.GET, aStats, doctor, null)));
         String export = aStats + "/exports";
+        // F5（ADR 0010）：「导出研究统计」是敏感权限——默认不在可分配范围、也没有授给任何角色，租户管理员直接
+        // 导出得到 40300；须平台端按租户放开（原因必填，PLT-SCOPE-004）后才能授予角色。
+        assertEquals(40300, code(post(Map.of("metric", "VISITS"), export, admin)));
+        String scope = "/api/platform/tenants/" + flow.tenantId + "/scope";
+        String platformToken = loginPlatform("platform.admin");
+        List<Object> assignableBefore = new java.util.ArrayList<>();
+        for (Object group :
+                (List<?>)
+                        data(request(HttpMethod.GET, scope, platformToken, null)).get("modules")) {
+            for (Object item : (List<?>) ((Map<?, ?>) group).get("items")) {
+                Map<?, ?> entry = (Map<?, ?>) item;
+                if ("ASSIGNABLE".equals(entry.get("state"))) {
+                    assignableBefore.add(entry.get("id"));
+                }
+                if (((Number) entry.get("id")).longValue() == 9622L) {
+                    assertEquals("NOT_RELEASED", entry.get("state"), "导出研究统计默认不可分配");
+                    assertEquals(true, entry.get("sensitive"), "导出研究统计登记为敏感权限");
+                }
+            }
+        }
+        flow.assignableBefore = assignableBefore;
+        flow.scopeLogMaxId =
+                platform.queryForObject(
+                        "SELECT COALESCE(MAX(id),0) FROM plt_scope_log", Long.class);
+        Map<String, Object> released =
+                data(
+                        request(
+                                HttpMethod.PUT,
+                                scope,
+                                platformToken,
+                                Map.of(
+                                        "assignableMenuIds",
+                                        java.util.stream.Stream.concat(
+                                                        assignableBefore.stream(),
+                                                        java.util.stream.Stream.of(9622L))
+                                                .toList(),
+                                        "sensitiveReasons",
+                                        Map.of("9622", "研究统计导出核对（示例）"),
+                                        "reason",
+                                        "放开研究统计导出（示例）")));
+        assertEquals(
+                List.of(9622L),
+                ((List<?>) released.get("addedMenuIds"))
+                        .stream().map(n -> ((Number) n).longValue()).toList());
+        flow.exportReleased = true;
+        // 在可分配范围内授予角色（同迁移脚本对 9621 / 9623 的默认授权写法）；重新登录后会话才带上新的权限码
+        root.update(
+                "INSERT IGNORE INTO "
+                        + prefix
+                        + "sys_role_menu(role_id,menu_id)"
+                        + " SELECT r.id,9622 FROM "
+                        + prefix
+                        + "sys_role r"
+                        + " WHERE r.built_in=1 AND r.code='TENANT_ADMIN'");
+        admin = loginHospital(tenant);
         assertEquals(40304, code(post(Map.of("metric", "VISITS"), export, admin)));
         String direct = submitResearchExport(export, admin, "VISITS", protocol, "GENERATING");
         var generated = waitForResearchExport(export + "/" + direct, admin);
@@ -1854,6 +2413,7 @@ class PlatformTenantModuleMySqlIT {
                     adminId,
                     memberRole);
         }
+        return admin;
     }
 
     private String submitResearchExport(

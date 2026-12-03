@@ -6,8 +6,8 @@ import {
   tenantRoleScopeTypeText,
 } from './tenant-role';
 
-describe('e07-T06 数据范围选项（PLT-PERM-007 + 研究项目扩展类型）', () => {
-  it('包含七种平台口径与研究项目扩展类型（E07-T06 配置页放开勾选）', () => {
+describe('e07-T06 数据范围选项（PLT-PERM-007 七种平台口径）', () => {
+  it('只含七种平台口径；研究项目类型不再提供勾选（ADR 0010）', () => {
     expect(TENANT_ROLE_SCOPE_OPTIONS.map((option) => option.type)).toEqual([
       'ALL',
       'WARD',
@@ -16,7 +16,6 @@ describe('e07-T06 数据范围选项（PLT-PERM-007 + 研究项目扩展类型�
       'DEPT',
       'SELF',
       'CUSTOM_DEPT',
-      'RESEARCH_PROJECT',
     ]);
   });
 
@@ -28,9 +27,9 @@ describe('e07-T06 数据范围选项（PLT-PERM-007 + 研究项目扩展类型�
     ).toEqual(['CUSTOM_DEPT']);
   });
 
-  it('研究项目类型有面向用户的文案', () => {
+  it('历史角色上残留的研究项目类型显示为已停用', () => {
     expect(tenantRoleScopeTypeText('RESEARCH_PROJECT')).toBe(
-      '研究项目（本人为成员）',
+      '研究项目（已停用）',
     );
   });
 });

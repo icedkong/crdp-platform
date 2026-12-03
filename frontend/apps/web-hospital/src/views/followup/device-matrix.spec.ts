@@ -5,7 +5,8 @@
  * 自动化覆盖矩阵中 CI 可模拟的维度（CSS 视口档位、触控指针、旧内核能力面）：
  * ① 每档设备经 applyDeviceProfile 后，useBreakpoint 的档位 / 触控判定与档案
  *    一致——这是 5 个页面模板分支（卡片 / 抽屉 / 底部固定操作栏）的信号源；
- * ② 路由级：手机档位守卫放行 5 个关键页面（responsive 名单）、拦截未适配页
+ * ② 路由级：手机档位守卫放行名单内路由（5 个关键页面、基线分节编辑，以及两条
+ *    科研路由）、拦截未适配页
  *    （MobileBlocker「请在电脑或平板上操作」）；平板 / 桌面档位不拦截；
  * ③ 手机档位行为抽样：患者列表 / 患者详情 / 我的任务的手机形态纯逻辑在全部
  *    手机档位下成立（随访表单与报告单上传 / 查看的深度行为分别由
@@ -141,7 +142,7 @@ describe('5 个关键页面（路由级矩阵，E24-T02～T06 + 全院报告单�
     preferences.app.isMobile = false;
   });
 
-  it('responsive 名单 = 5 个关键页面的路由（design-system §12「只有 5 个页面做响应式」）+ 基线分节编辑（pages.md §0.1 标「是」，E24-T09 走查补登记）', () => {
+  it('responsive 名单 = 5 个关键页面的路由（design-system §12）+ 基线分节编辑（pages.md §0.1 标「是」，E24-T09 走查补登记）+ 两条科研路由（ResearchBaselineEdit、ResearchRecordForm，ADR 0010）', () => {
     expect([...responsiveRouteNames].toSorted()).toEqual([
       'FollowupBaselineEdit',
       'FollowupPatient',

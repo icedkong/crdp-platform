@@ -16,6 +16,12 @@ jobs:
           cache: maven
       - name: Flyway 脚本版本不重复
         run: python3 scripts/check_flyway_versions.py
+      # F8（ADR 0009 / 0010）：核心基表访问防漂移。普通代码只能经 fu_legacy_* / rpt_legacy_* 视图读基表、
+      # 不得直接引用 rs_*；随访目录的脚本不引用科研对象；给基表加列须在同一脚本里重建视图。含自检。
+      - name: 核心基表访问防漂移校验
+        run: |
+          python3 scripts/check_legacy_view_usage.py --selftest
+          python3 scripts/check_legacy_view_usage.py
       # E22-T04：RDS 生产基线 JSON 与 iac/rds-prod IaC 不漂移（参数、主备、备份、跨区域配置）
       - name: RDS 生产基线校验
         run: python3 scripts/check_rds_baseline.py
@@ -237,7 +243,8 @@ jobs:
   # G7（M3 审查）/ E01-T04「CI：单测、SAST、依赖与镜像扫描，高危漏洞阻断合并」：
   # ① 前端生产依赖漏洞扫描（pnpm audit --prod --audit-level high，真实阻断语义——
   #    scripts/check_frontend_audit.py 解析 JSON、HIGH/CRITICAL 退出非 0，已评估例外
-  #    按公告号登记在脚本 ALLOWLIST，不靠 || true 吞掉）；
+  #    按公告号登记在脚本 ALLOWLIST，不靠 || true 吞掉；例外可限定引入路径，
+  #    同一漏洞换了依赖链进来仍然阻断）；
   # ② 后端镜像扫描（Trivy 扫 backend/Dockerfile 构建产物，--severity HIGH,CRITICAL
   #    --exit-code 1；ignore-unfixed：上游未发补丁的 CVE 无法靠代码改动清零，只报不阻，
   #    有补丁的高危仍阻断）。构建走 buildx + gha 层缓存，pom 未变时重复跑不重复下依赖。

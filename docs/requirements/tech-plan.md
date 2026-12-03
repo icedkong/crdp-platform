@@ -835,23 +835,27 @@ fu-form/                   字段元数据、条件 DSL、校验、派生计算�
 fu-followup/
   patient/  implant/  ward/  plan/  task/  contact/
   report/   compare/  importer/  stats/  dashboard/  notice/
+  research/      科研：项目与成员、方案版本、研究入组、研究基线、研究记录、导入、对比、统计导出、报告（ADR 0009、0010）
 每个子域内：api（Controller/DTO）· app（应用服务）· domain（实体/规则）· infra（Mapper/适配器）
 ```
 
 - 依赖方向：fu-followup → fu-form → fu-framework；fu-platform 与 fu-system 只依赖 fu-framework；子域之间只通过应用服务接口或领域事件通信。
-- Flyway 目录：db/platform、db/tenant/base、db/tenant/followup；脚本只能新增不能修改，CI 校验。
+- Flyway 目录：db/platform、db/tenant/base、db/tenant/followup、db/tenant/research；脚本只能新增不能修改，CI 校验。
+- 模块迁移目录的归属：基表及基表上的视图、索引放在随访目录（db/tenant/followup），科研自己的表放在科研目录（db/tenant/research）。租户全量迁移按 ModuleRegistry 登记的模块取全部迁移目录（ModuleRegistry.tenantMigrationLocations），不按租户裁剪：应用启动、租户数据源注册和升级批次对每个租户库都执行并做完整校验；模块开通时的按模块迁移只作为幂等兜底（ADR 0010）。
 - 模块目录：采用做法 1（已确认），见下一节。
 
 ### 模块目录：做法 1（已确认）
 
-底座模块目录只登记一个业务模块“随访”（followup）。医院 A、B、C 开通的是同一个模块、同一套代码；各院差异分两层承担：字段由每院自己的表单模板决定，功能由每院的功能开关决定。rct、archive 首期不登记。
+底座模块目录登记两个业务模块：“随访”（followup）和“科研”（research，2026-12-02 新增，ADR 0010）。医院 A、B、C 开通的是同一套代码；各院差异分两层承担：字段由每院自己的表单模板决定，功能由每院的功能开关决定。rct、archive 首期不登记。
+
+科研模块随平台发版、默认不开通，由平台端按租户开通；它依赖随访模块，数据落在 crdp-followup 的 research 子域和租户库的 rs_* 表。研究入组、研究任务、研究记录、研究报告单与普通数据共用基表（fu_enrollment、fu_task、fu_record、rpt_report 及其子表），靠研究归属列区分；普通业务只经 fu_legacy_* / rpt_legacy_* 视图读写普通数据，视图登记在受控表清单里、受数据范围改写。访问规则与新增字段的配置化办法见 ADR 0010，防漂移校验见 scripts/check_legacy_view_usage.py。
 
 | 问题 | 做法 1 的处理 |
 |---|---|
 | A 和 C 字段不同怎么办 | 字段不写在代码里，而是每院租户库中的表单模板（字段字典 fe_form、fe_field、选项集与规则，第 6 章）。A 配 266 个字段，C 配 97 个字段，互不影响；B 由 A 的配置模板复制后再增删。表单页面由表单引擎按模板渲染，数据存 JSON，所以加字段不改表结构、不发版 |
 | 参与业务逻辑的字段 | 计划引擎、统计用到的关键数据（患者状态与死亡日期、植入日期与器械等）存在 followup 模块的固定表（pt_patient、pt_status_history、pt_implant 等，第 7 章）；表单中的日期类锚点字段（如 A 的出院日期）由计划模板按字段编码引用。各院只配置显示名称、是否必填和所在分组 |
 | 各院功能不同怎么办 | 用功能开关。开关由平台端在开通或变更时设置（租户管理员不能改），关闭时对应菜单不进入授权范围、接口返回 403、定时作业跳过 |
-| 权限码 | 全部用 followup 前缀，如 followup:report:*、followup:scan:*、followup:implant:*，与 A、C 需求一致 |
+| 权限码 | 全部用 followup 前缀，如 followup:report:*、followup:scan:*、followup:implant:*，与 A、C 需求一致；科研模块用 research 前缀（research:project:*、research:baseline:*、research:record:*、research:stats:* 等） |
 
 | 功能开关 | 内容 | A | B | C |
 |---|---|---|---|---|
@@ -901,8 +905,9 @@ fu-followup/
 | 病区 | ward、ward_alias | 病区 / 中心字典，独立于科室 |
 | 患者 | pt_patient、pt_baseline_section、pt_baseline_lock、pt_contact、pt_status_history、pt_ward_history、pt_patient_summary | 第 7 章 |
 | 植入（C） | pt_implant、pt_lead、pt_implant_lead | 功能开关控制 |
-| 计划与任务 | fu_plan、fu_plan_node、fu_plan_mapping、fu_switch_rule、fu_enrollment、fu_task、fu_record、fu_contact_log、fu_saved_filter | 第 8、9 章 |
-| 报告单 | rpt_type、rpt_name、rpt_indicator_tpl、rpt_indicator_item、rpt_mapping、rpt_mapping_item、rpt_report、rpt_report_link、rpt_indicator_value、rpt_report_file、file_object | 第 10 章 |
+| 计划与任务 | fu_plan、fu_plan_node、fu_plan_mapping、fu_switch_rule、fu_enrollment、fu_task、fu_record、fu_contact_log、fu_saved_filter；视图 fu_legacy_enrollment、fu_legacy_task、fu_legacy_record（只含研究归属为空的行，普通业务的读写入口） | 第 8、9 章；ADR 0009 |
+| 报告单 | rpt_type、rpt_name、rpt_indicator_tpl、rpt_indicator_item、rpt_mapping、rpt_mapping_item、rpt_report、rpt_report_link、rpt_indicator_value、rpt_report_file、file_object；视图 rpt_legacy_report、rpt_legacy_report_link、rpt_legacy_report_file、rpt_legacy_indicator_value | 第 10 章；ADR 0009 |
+| 科研 | rs_project、rs_project_member、rs_protocol、rs_enrollment、rs_baseline_section、rs_baseline_lock、rs_contact_log、rs_import_job、rs_import_row、rs_stats_export、rs_stats_export_row；视图 rs_enrollment_access、rs_notice_task_access | ADR 0009、0010；迁移目录 db/tenant/research |
 | 对比规则 | cmp_rule | 第 11 章 |
 | 导入导出 | imp_job、imp_row、exp_job、exp_approval | 第 12 章 |
 | 通知 | sys_outbox、ntf_inbox、ntf_send_log、ntf_user_pref | 第 9 章 |
@@ -978,7 +983,7 @@ plt_tenant、plt_tenant_domain、plt_tenant_resource、plt_tenant_status_log、p
 - 主域名已有；短信服务商为腾讯云短信，接受跨云调用（第 9 章）。
 - 报告单预览：接受截屏风险，采用可见水印（用户、时间、租户）+ 审计（第 10 章）。
 - 病毒扫描：首期不做，移到后续版本；首期保留真实类型白名单与大小限制，残余风险见第 10 章。
-- 模块目录：采用做法 1，只登记一个“随访”模块，A 与 C 的字段差异由每院表单模板承担，功能差异由功能开关承担，rct、archive 首期不建（第 15 章；底座文档已同步）。
+- 模块目录：采用做法 1，A 与 C 的字段差异由每院表单模板承担，功能差异由功能开关承担，rct、archive 首期不建（第 15 章；底座文档已同步）。2026-12-02 起新增第二个业务模块“科研”（research），按租户开通，见 ADR 0010。
 - 区域级容灾：接受 RDS 跨区域备份异步、区域级 RPO 无保证（以演练实测记录），不购 DRS；区域内 RPO ≤ 5 分钟不变（第 14 章）。
 - 医院 A 上线：UAT 后约 W36 上线（2026-10-31 因 E24、E25 由 W32 顺延至 W35，同日因报告单位置与详情页导航再顺延至 W36），不等等保测评；测评在 B 上线后 W39–W46 进行，合规风险见第 16 章。
 - 数据库：RDS for MySQL 8.0（第 2 章）。
@@ -1003,6 +1008,7 @@ plt_tenant、plt_tenant_domain、plt_tenant_resource、plt_tenant_status_log、p
 | 2026-10-31 | 病毒扫描首期不做，只保留 Tika 真实类型白名单与大小、数量限制 | 第 10 章 |
 | 2026-10-31 | 报告单预览接受截屏风险，用可见水印（姓名（账号）· 医院名称 · 时间到分钟）+ 审计；下载需权限、短时签名链接、写审计 | 第 10 章 |
 | 2026-10-31 | 模块目录采用做法 1：底座只登记业务模块 `followup`，A/B/C 差异由每院表单模板与功能开关承担 | 第 15 章 |
+| 2026-12-02 | 模块目录新增业务模块 `research`（科研）：随平台发版、默认不开通、平台端按租户开通；租户全量迁移取全部已登记模块的迁移目录，不按租户裁剪；定制需求按“配置 + 功能开关 + 三处研究流程扩展点”交付，不做插件框架和低代码 | 第 15 章；ADR 0010 |
 | 2026-10-31 | 数据范围增加“本人负责病区 / 本人负责科室 / 仅本人负责的患者”，多角色取并集，病区与科室 OR | 第 5 章 |
 | 2026-10-31 | 医院 C 的“下次随访时间”是下一次任务的计划日期，窗口围绕它展开 | 第 8 章 |
 | 2026-10-31 | 随访表单每 2 分钟自动保存草稿到服务器（版本号乐观锁、409 冲突、离线后同步）；查看明文不再输密码，保留确认、审计与 60 秒自动恢复脱敏 | 第 5、6 章 |

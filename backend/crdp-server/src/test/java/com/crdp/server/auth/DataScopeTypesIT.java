@@ -183,8 +183,8 @@ class DataScopeTypesIT {
     }
 
     /**
-     * E07-T03 / PLT-PERM-008：RESEARCH_PROJECT 类型可分配并进登录装配；无 rct 模块时扩展点空实现 不返回成员项目 →
-     * 该用户为空范围，患者查询追加恒假条件（与登录同一条取数路径，端到端验证扩展点可用且 fail closed）。
+     * E07-T03 / PLT-PERM-008（修订见 ADR 0010）：RESEARCH_PROJECT 已停止提供勾选，但存量角色上残留的该类型仍要能完成登录装配； 无 rct
+     * 模块时扩展点空实现不返回成员项目 → 该用户为空范围，患者查询追加恒假条件（与登录同一条取数路径，端到端验证扩展点可用且 fail closed）。
      */
     @Test
     void researchProjectScopeStaysEmptyUntilRctModuleLands() {

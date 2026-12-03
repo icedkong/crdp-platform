@@ -28,6 +28,8 @@
 
 线框定稿的左侧菜单是：**首页、我的任务、患者管理、随访计划、报告单与资料、统计、系统设置**。仓库现在的种子菜单（`db/platform/seed/V100__seed_platform.sql`）是“工作台 / 随访（患者档案、随访任务、报告单）/ 系统管理（用户、角色、科室）”。**保留现有 path 与 component 目录约定**，用一个新的平台库 Flyway 迁移改标题、增补菜单（不要改已发布的 V100）。
 
+**科研项目**是独立业务模块（`research`）带来的一级菜单，不在随访的线框里：平台库 V114～V123 登记，随包清单 `MenuManifest` 同构；租户开通该模块后，平台端把它纳入可分配范围、医院端角色获得授权后才下发（PLT-MOD-004、PLT-PERM-011）。未开通的租户看不到这一项，接口返回 40301。
+
 | 菜单 | 路由 path | route_name | component（`views/` 下） | 菜单权限码 | 响应式 | 备注 |
 |---|---|---|---|---|---|---|
 | 首页 | `/dashboard` | `HospitalDashboard` | `dashboard/index` | 无（卡片各自按权限，`followup:dashboard:view`） | 否（平板可用） | 种子已有，标题“工作台”→“首页” |
@@ -42,6 +44,9 @@
 | ┗ 计划详情（隐藏） | `/followup/plan/:planId` | `FollowupPlanDetail` | `followup/plan/detail` | 同上 | 否 | |
 | 报告单与资料 | `/followup/report` | `FollowupReport` | `followup/report/index` | 种子为 `followup:report:view`；规格无此码，查看归 `followup:scan:upload`（见 OQ-12） | **是**（上传与查看） | 种子已有，标题“报告单”→“报告单与资料” |
 | 统计 | `/followup/stats` | `FollowupStats` | `followup/stats/index` | `followup:dashboard:view`（推断，待确认） | 否 | 新增 |
+| 科研项目 | `/research/projects` | `ResearchProjects` | `research/projects/index` | `research:project:view` | 否 | 科研模块（V114）；页面规格见 [research-saas.md](../requirements/research-saas.md) |
+| ┗ 研究基线（隐藏菜单） | `/research/patients/:id/enrollments/:enrollmentId/baseline` | `ResearchBaselineEdit` | `followup/patient/baseline-edit` | `research:baseline:view` | **是** | V118；直接复用 §4.3 基线编辑整页，新标签页；真机走查待补（device-matrix §3.6） |
+| ┗ 研究随访记录（隐藏菜单） | `/research/patients/:id/enrollments/:enrollmentId/records/:recordId` | `ResearchRecordForm` | `research/record/index` | `research:record:view`（查看）/ `research:record:edit`（录入） | **是** | V119、V123；独立页面 `research/record/record-editor.vue`，用同一个表单渲染器（`@crdp/form-engine`）和 §12 的平板 / 手机规则，新标签页；真机走查待补 |
 | 系统设置 | `/system` | `HospitalSystem` | `LAYOUT` | — | 否 | 种子标题“系统管理” |
 | ┗ 用户 / 角色 / 科室 | `/system/user` 等 | 已有 | 已有 | `tenant:user:view` / `tenant:role:view` / `tenant:org:view`（原种子 dept 码已由 V103 改名，OQ-11） | 否 | |
 | ┗ 病区管理 | `/system/ward` | `HospitalWard` | `system/ward/index` | `followup:ward:edit` | 否 | 新增 |

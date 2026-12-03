@@ -445,10 +445,11 @@ public class UserPermissionPreviewService {
                     DEPT,
                     CUSTOM_DEPT,
                     RESPONSIBLE_DEPT,
-                    // E07-T03 / PLT-PERM-008：研究项目类型进预览类型清单；成员项目清单随 rct 模块落地（空实现下该分支为空）
+                    // RESEARCH_PROJECT：已停止提供勾选（ADR 0010），保留在已知类型里只为让存量角色仍能预览；
+                    // 空实现下该分支为空，成员项目清单随 rct 模块落地
                     "RESEARCH_PROJECT");
 
-    /** 防御性校验（数据脏行不进预览，与平台范围类型口径对齐：七种 + RESEARCH_PROJECT）。 */
+    /** 防御性校验（数据脏行不进预览，与平台范围类型口径对齐：七种 + 存量角色可能残留的 RESEARCH_PROJECT）。 */
     static boolean knownScopeType(String type) {
         return type != null && KNOWN_SCOPE_TYPES.contains(type);
     }

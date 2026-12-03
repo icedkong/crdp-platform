@@ -287,18 +287,30 @@ class RoleAdminServiceTest {
                 customWithoutDept.getMessage().contains("自定义科室"), customWithoutDept.getMessage());
     }
 
-    /** E07-T03 / PLT-PERM-008：RESEARCH_PROJECT 是可分配的范围类型（角色多选取并集）； 项目成员关系经扩展点取数，空实现下该分支不放宽任何数据。 */
+    /**
+     * ADR 0010（2026-12-02）：RESEARCH_PROJECT 不再是可保存的范围类型——科研数据按「项目成员 ∩ 院内患者范围」判定，不走角色范围；
+     * 底座空实现下该类型只会得到空范围。保存时给出针对性提示，且不写任何范围行。扩展点本身保留给 rct（登录装配见 DataScopeTypesIT）。
+     */
     @Test
-    void researchProjectScopeTypeIsAssignable() {
+    void researchProjectScopeTypeIsNoLongerSavable() {
         stubRole(CUSTOM_ROLE_ID, "IT_ROLE", "示例角色", RoleAdminService.TYPE_CUSTOM, "ENABLED");
 
-        service.updateScope(CUSTOM_ROLE_ID, new ScopeSave(List.of("RESEARCH_PROJECT"), List.of()));
+        ApiException ex =
+                assertThrows(
+                        ApiException.class,
+                        () ->
+                                service.updateScope(
+                                        CUSTOM_ROLE_ID,
+                                        new ScopeSave(List.of("RESEARCH_PROJECT"), List.of())));
 
-        verify(jdbc)
+        assertEquals(40001, ex.code());
+        assertTrue(ex.getMessage().contains("已停止使用"), ex.getMessage());
+        verify(jdbc, never())
                 .update(
                         eq("INSERT INTO sys_role_scope (role_id, scope_type) VALUES (?, ?)"),
-                        eq(CUSTOM_ROLE_ID),
-                        eq("RESEARCH_PROJECT"));
+                        any(),
+                        any());
+        assertFalse(RoleAdminService.SCOPE_TYPES.contains("RESEARCH_PROJECT"));
     }
 
     @Test

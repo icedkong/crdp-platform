@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
@@ -63,19 +64,36 @@ public class ModuleRegistry {
         return latestMigrationVersion(definition.migrationLocation());
     }
 
+    /**
+     * 租户库全量迁移要执行的目录（classpath 相对路径，不含按 profile 启用的种子）：底座 base 加全部已登记模块的迁移目录。
+     *
+     * <p>开通与否不改变租户库的结构：未开通的模块只是多出空表。所以全量迁移（应用启动、租户数据源注册、升级批次）始终带上每个已登记模块的目录；
+     * 目录若按租户裁剪，开通过某模块的租户会因「已应用的版本找不到脚本」通不过 Flyway 校验。模块登记后自动进入本清单，不需要另改迁移器。
+     */
+    public static List<String> tenantMigrationLocations() {
+        return Stream.concat(
+                        Stream.of("db/tenant/base"),
+                        MODULES.stream().map(ModuleDefinition::migrationLocation))
+                .toList();
+    }
+
+    /** {@link #tenantMigrationLocations()} 里全部脚本的版本号（升序、去重），核对「租户库迁移完整」用。 */
+    public static List<String> tenantMigrationVersions() {
+        return tenantMigrationLocations().stream()
+                .flatMap(location -> scriptNames(location).stream())
+                .map(SCRIPT_NAME::matcher)
+                .filter(Matcher::matches)
+                .map(matcher -> Long.parseLong(matcher.group(1)))
+                .distinct()
+                .sorted()
+                .map(String::valueOf)
+                .toList();
+    }
+
     /** 扫描 classpath 目录里的 V{n}__*.sql，返回最大版本号字符串。 */
     static String latestMigrationVersion(String location) {
-        Resource[] resources;
-        try {
-            resources =
-                    new PathMatchingResourcePatternResolver()
-                            .getResources("classpath*:" + location + "/V*.sql");
-        } catch (IOException ex) {
-            throw new IllegalStateException("读取模块迁移目录失败：" + location, ex);
-        }
         Optional<Long> latest =
-                List.of(resources).stream()
-                        .map(resource -> filenameOf(resource, location))
+                scriptNames(location).stream()
                         .map(SCRIPT_NAME::matcher)
                         .filter(Matcher::matches)
                         .map(matcher -> Long.parseLong(matcher.group(1)))
@@ -84,6 +102,19 @@ public class ModuleRegistry {
             throw new IllegalStateException("模块迁移目录里没有 V*.sql 脚本：" + location);
         }
         return String.valueOf(latest.get());
+    }
+
+    /** 某迁移目录下的脚本文件名。 */
+    private static List<String> scriptNames(String location) {
+        Resource[] resources;
+        try {
+            resources =
+                    new PathMatchingResourcePatternResolver()
+                            .getResources("classpath*:" + location + "/V*.sql");
+        } catch (IOException ex) {
+            throw new IllegalStateException("读取模块迁移目录失败：" + location, ex);
+        }
+        return List.of(resources).stream().map(resource -> filenameOf(resource, location)).toList();
     }
 
     private static String filenameOf(Resource resource, String location) {

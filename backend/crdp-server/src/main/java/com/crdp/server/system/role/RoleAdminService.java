@@ -42,10 +42,12 @@ public class RoleAdminService {
     public static final String TYPE_CUSTOM = "CUSTOM";
 
     /**
-     * 数据范围类型（与 HospitalDirectory 会话装配同一套平台口径，七种 + 研究项目扩展类型）：CUSTOM_DEPT 需在角色上勾选科室清单； WARD /
+     * 角色可保存的数据范围类型（与 HospitalDirectory 会话装配同一套平台口径，七种）：CUSTOM_DEPT 需在角色上勾选科室清单； WARD /
      * RESPONSIBLE_DEPT 按「用户负责病区 / 科室」取值（platform-spec §6 关键字段·角色：负责病区、负责科室按用户设置，不在角色上勾选）。
-     * RESEARCH_PROJECT（E07-T03 / PLT-PERM-008）为研究项目扩展类型：成员项目经 ResearchProjectScopeProvider
-     * 取数（空实现不放宽任何数据）， 项目内规则由 rct 模块实现。
+     *
+     * <p>不含 RESEARCH_PROJECT（2026-12-02 起，ADR 0010）：科研数据按「项目成员 ∩
+     * 院内患者范围」判定，不走角色的范围类型；底座空实现下该类型只会得到空范围， 继续可选会让人误以为它生效。登录装配与扩展点 {@code
+     * ResearchProjectScopeProvider} 保留给 rct 模块，存量角色上残留的该类型仍能登录（按空范围处理）。
      */
     public static final Set<String> SCOPE_TYPES =
             Set.of(
@@ -55,8 +57,10 @@ public class RoleAdminService {
                     "CUSTOM_DEPT",
                     "RESPONSIBLE_DEPT",
                     "SELF",
-                    "RESPONSIBLE_PATIENT",
-                    "RESEARCH_PROJECT");
+                    "RESPONSIBLE_PATIENT");
+
+    /** 已停止提供勾选的范围类型；保存时给出针对性提示，而不是笼统的「未知类型」。 */
+    private static final String RETIRED_SCOPE_TYPE = "RESEARCH_PROJECT";
 
     public static final String SCOPE_CUSTOM_DEPT = "CUSTOM_DEPT";
 
@@ -377,6 +381,9 @@ public class RoleAdminService {
         LinkedHashSet<String> types = new LinkedHashSet<>();
         for (String raw : request.scopeTypes()) {
             String type = raw == null ? "" : raw.trim();
+            if (RETIRED_SCOPE_TYPE.equals(type)) {
+                throw bad("数据范围类型「研究项目」已停止使用：科研数据按项目成员与院内患者范围共同判定，" + "请从范围中去掉该项后再保存（ADR 0010）");
+            }
             if (!SCOPE_TYPES.contains(type)) {
                 throw bad("未知的数据范围类型：" + type + "（可选：" + String.join(" / ", SCOPE_TYPES) + "）");
             }

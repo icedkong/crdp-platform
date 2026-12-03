@@ -285,16 +285,13 @@ class TenantOnboardingServiceMySqlIT {
                 // E21-T16 增加 V138（待归档区 rpt_inbox_file + 功能开关 report_inbox + 菜单授予）；
                 // E22-T15 增加 V139（sys_file 病毒扫描列，等保 D-01 整改）。
                 // V1–V99 已用尽种子（V100–V137，无种子 profile 不执行）以下号段，V138 起主迁移高于种子版本）。
-                // 此处随迁移清单维护
-                java.util.stream.Stream.concat(
-                                java.util.stream.IntStream.rangeClosed(1, 99)
-                                        .mapToObj(String::valueOf),
-                                java.util.stream.Stream.of("138", "139"))
-                        .toList(),
+                // 期望值取自已登记模块的迁移目录，与 TenantSchemaMigrator 的全量迁移同一来源，不再手工维护。
+                // 上面的登记只作号段沿革：原先在此手写「V1–V99 + 138、139」，V140 起的脚本都没补，用例一直失败。
+                com.crdp.platform.module.ModuleRegistry.tenantMigrationVersions(),
                 root.queryForList(
                         "SELECT version FROM "
                                 + DB
-                                + ".flyway_schema_history ORDER BY installed_rank",
+                                + ".flyway_schema_history ORDER BY CAST(version AS UNSIGNED)",
                         String.class),
                 "租户库迁移完整（无种子，集成测试无 profile）");
         assertTrue(

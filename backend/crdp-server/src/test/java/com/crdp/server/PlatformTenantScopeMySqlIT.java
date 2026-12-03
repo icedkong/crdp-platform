@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
@@ -100,8 +102,36 @@ class PlatformTenantScopeMySqlIT {
     private static JdbcTemplate root;
     private static boolean viewerCreated;
 
+    /** 平台范围配置三张表及写回用的列（含自增 id）。 */
+    private static final Map<String, List<String>> SCOPE_CONFIG_TABLES =
+            Map.of(
+                    "plt_tenant_scope",
+                    List.of(
+                            "id",
+                            "tenant_id",
+                            "menu_id",
+                            "assignable",
+                            "reason",
+                            "set_by",
+                            "set_at"),
+                    "plt_scope_template",
+                    List.of("id", "module_code", "menu_id", "updated_by", "updated_at"),
+                    "plt_sensitive_perm",
+                    List.of("id", "perm_code", "name", "created_at"));
+
+    /** 运行前的平台范围配置快照（表 → 全部行）。 */
+    private static final Map<String, List<Map<String, Object>>> SCOPE_CONFIG_BEFORE =
+            new LinkedHashMap<>();
+
+    /** 运行前 plt_scope_log 的最大 id，清理时只删其后产生的变更记录。 */
+    private static long scopeLogMaxIdBefore;
+
     @Autowired private TestRestTemplate rest;
 
+    /**
+     * 首次连接时顺带记下范围配置快照。每个用例都以本方法开头，而 Spring 上下文（含 Flyway 迁移）早于用例方法启动， 快照因此落在任何改动之前；不能放进
+     * {@code @BeforeAll}——它先于 Spring 上下文执行，全新库此时还没建表。
+     */
     private static JdbcTemplate connect() {
         if (platform == null) {
             String base = "jdbc:mysql://127.0.0.1:" + System.getenv("CRDP_IT_MYSQL_PORT");
@@ -116,8 +146,42 @@ class PlatformTenantScopeMySqlIT {
                     new JdbcTemplate(
                             new DriverManagerDataSource(
                                     base + "/" + params, "root", "DevOnly#root2026"));
+            snapshotScopeConfig();
         }
         return platform;
+    }
+
+    /** 运行前记下平台范围配置三张表的全部行，结束时逐行写回（保留原 id）。 */
+    private static void snapshotScopeConfig() {
+        SCOPE_CONFIG_TABLES
+                .keySet()
+                .forEach(
+                        table ->
+                                SCOPE_CONFIG_BEFORE.put(
+                                        table, platform.queryForList("SELECT * FROM " + table)));
+        Long maxId =
+                platform.queryForObject(
+                        "SELECT COALESCE(MAX(id), 0) FROM plt_scope_log", Long.class);
+        scopeLogMaxIdBefore = maxId == null ? 0L : maxId;
+    }
+
+    /** 把一张范围配置表恢复为运行前的快照。 */
+    private static void restoreScopeConfig(String table) {
+        platform.update("DELETE FROM " + table);
+        List<String> columns = SCOPE_CONFIG_TABLES.get(table);
+        List<Object[]> rows = new ArrayList<>();
+        for (Map<String, Object> row : SCOPE_CONFIG_BEFORE.get(table)) {
+            rows.add(columns.stream().map(row::get).toArray());
+        }
+        platform.batchUpdate(
+                "INSERT INTO "
+                        + table
+                        + " ("
+                        + String.join(", ", columns)
+                        + ") VALUES ("
+                        + String.join(", ", Collections.nCopies(columns.size(), "?"))
+                        + ")",
+                rows);
     }
 
     @AfterAll
@@ -125,34 +189,13 @@ class PlatformTenantScopeMySqlIT {
         if (platform == null) {
             return;
         }
-        // 覆盖与变更记录：回到模板默认
-        platform.update("DELETE FROM plt_tenant_scope");
-        platform.update("DELETE FROM plt_scope_log");
-        // 模板与敏感清单回到 V18 种子
-        platform.update("DELETE FROM plt_scope_template");
-        platform.update(
-                "INSERT INTO plt_scope_template (module_code, menu_id)"
-                        + " SELECT 'followup', m.id FROM plt_menu m"
-                        + " WHERE m.side = 'HOSPITAL' AND m.status = 'ENABLED'"
-                        + " AND m.module_code = 'followup'"
-                        + " AND (m.perm_code IS NULL OR m.perm_code NOT IN"
-                        + " (SELECT perm_code FROM plt_sensitive_perm))");
-        platform.update("DELETE FROM plt_sensitive_perm");
-        // 与迁移后的种子一致（V18 七项 + V41 的 followup:patient:delete + V72 的
-        // followup:record:edit-submitted，E21-T11 / C-FU-026）：漏掉 217 的码会让上面的
-        // 模板重建把 217 当非敏感项收回模板，下一次运行 revoke 用例 removed 变 2 条而失败（本地持久库才会踩到）；
-        // 漏掉 V72 的 229 同理——229 进模板后 WITHOUT_TASK 不含它，removed 会多出第三条（E23-T22 本机重跑实测）
-        platform.update(
-                "INSERT INTO plt_sensitive_perm (perm_code, name) VALUES"
-                        + " ('followup:patient:plain', '敏感字段明文查看（证件号、手机号、住址等原值）'),"
-                        + " ('followup:patient:export', '患者与业务数据导出（含批量导出）'),"
-                        + " ('followup:record:delete', '删除业务数据（患者、随访记录等）'),"
-                        + " ('followup:patient:delete', '删除患者（软删除，数据长期保留）'),"
-                        + " ('followup:record:edit-submitted', '修改已提交的随访记录（留字段级历史，Q17）'),"
-                        + " ('followup:scan:download', '原件与附件下载（报告单、电子化资料、通话录音）'),"
-                        + " ('tenant:audit:export', '审计日志导出'),"
-                        + " ('tenant:user:export', '用户导出（含手机号等个人信息）'),"
-                        + " ('followup:notice:batch', '批量群发通知（短信成本与骚扰风险）')");
+        // 覆盖、模板与敏感清单：整表恢复为运行前快照，只还原本 IT 自己改过的数据。
+        // 原先这里把模板按「随访模块的非敏感医院端菜单」重建、敏感清单按手写的 9 个码重建：
+        // 其他模块的模板行被一并清掉（科研菜单此后对租户不可分配，开通后菜单也不出现），
+        // 迁移新登记的敏感码也漏掉（V113 的 followup:patient:correct）。
+        SCOPE_CONFIG_TABLES.keySet().forEach(PlatformTenantScopeMySqlIT::restoreScopeConfig);
+        // 变更记录：只删本 IT 运行期间产生的
+        platform.update("DELETE FROM plt_scope_log WHERE id > ?", scopeLogMaxIdBefore);
         // 本 IT 的审计与租户 2 的模块关闭痕迹
         AuditTableMaintenance.delete(
                 platform,
