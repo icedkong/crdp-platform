@@ -5,6 +5,9 @@
  * 的报告单（创建人 = 签发人）；弹窗倒计时 + 每 3 秒轮询——SUBMITTED 刷新患者内清单、
  * EXPIRED 提示重新生成（验收「二维码过期失效」）。从基线分类 / 随访分组内打开时带
  * preset（手机端下拉自动预选该位置，A-ATT-015「自动预选该位置」）。
+ *
+ * RS-16：从研究记录页打开时带 research——二维码绑定该研究记录与签发会话，手机端只显示
+ * 绑定的位置（fixedLocation），签发与轮询走研究接口。
  */
 import type { ReportLocationInput } from '@crdp/api';
 
@@ -19,6 +22,10 @@ import {
   fetchMobileUploadStatus,
   issueMobileUploadToken,
 } from '#/api/core/report';
+import {
+  fetchResearchUploadStatus,
+  issueResearchUploadToken,
+} from '#/api/core/research-report';
 
 import {
   countdownExpired,
@@ -34,6 +41,8 @@ const props = defineProps<{
   patientLabel?: string;
   /** 从分类 / 分组内打开时的预选位置（取首个）。 */
   preset?: null | ReportLocationInput[];
+  /** RS-16：传入即签发绑定该研究记录的二维码（位置固定，不再预选）。 */
+  research?: null | { enrollmentId: string; recordId: string };
 }>();
 
 const emit = defineEmits<{
@@ -75,10 +84,17 @@ async function issue() {
   qrDataUrl.value = '';
   submittedReportId.value = null;
   try {
-    const issued = await issueMobileUploadToken(
-      props.patientId,
-      props.preset?.[0] ?? null,
-    );
+    const target = props.research;
+    const issued = target
+      ? await issueResearchUploadToken(
+          props.patientId,
+          target.enrollmentId,
+          target.recordId,
+        )
+      : await issueMobileUploadToken(
+          props.patientId,
+          props.preset?.[0] ?? null,
+        );
     // 令牌只出现在二维码内容（H5 地址片段）里，不落日志 / 不展示明文
     qrDataUrl.value = await QRCode.toDataURL(issued.qrUrl, {
       margin: 1,
@@ -103,7 +119,9 @@ function startPolling(token: string) {
   }, 1000);
   pollTimer = setInterval(async () => {
     try {
-      const status = await fetchMobileUploadStatus(token);
+      const status = props.research
+        ? await fetchResearchUploadStatus(token)
+        : await fetchMobileUploadStatus(token);
       phase.value = nextQrPhase(phase.value, status.status);
       if (phase.value === 'submitted') {
         submittedReportId.value = status.reportId;

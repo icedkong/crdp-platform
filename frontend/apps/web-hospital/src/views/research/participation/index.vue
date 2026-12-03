@@ -47,6 +47,7 @@ import {
   enrollmentChoices,
   researchRecordRoute,
 } from './logic';
+import ResearchContacts from './research-contacts.vue';
 
 const props = defineProps<{ patientId: string }>();
 const { hasPermission } = usePermission();
@@ -65,7 +66,15 @@ const total = ref(0);
 const loading = ref(false);
 const error = ref('');
 const selected = ref<ResearchEnrollmentView>();
-const activity = ref<'records' | 'tasks'>('tasks');
+const activity = ref<'contacts' | 'records' | 'tasks'>('tasks');
+/** 联系记录页签只对具备查看权限的用户出现（RS-16）。 */
+const activityOptions = computed(() => [
+  { label: '研究任务', value: 'tasks' },
+  { label: '随访记录', value: 'records' },
+  ...(hasPermission('research:contact:view')
+    ? [{ label: '联系记录', value: 'contacts' }]
+    : []),
+]);
 const tasks = ref<ResearchTaskView[]>([]);
 const records = ref<ResearchRecordView[]>([]);
 const activityPage = ref(1);
@@ -132,9 +141,10 @@ async function loadActivity() {
   if (!enrollment || !hasPermission('research:record:view')) return;
   const request = ++currentActivity;
   activityError.value = '';
-  activityLoading.value = true;
+  activityLoading.value = activity.value !== 'contacts';
   tasks.value = [];
   records.value = [];
+  if (activity.value === 'contacts') return; // 联系记录组件自行加载
   try {
     if (activity.value === 'tasks') {
       const result = await listResearchTasks(
@@ -486,10 +496,7 @@ const recordColumns = [
     >
       <Segmented
         v-model:value="activity"
-        :options="[
-          { label: '研究任务', value: 'tasks' },
-          { label: '随访记录', value: 'records' },
-        ]"
+        :options="activityOptions"
         class="mb-4"
         @change="
           () => {
@@ -510,8 +517,15 @@ const recordColumns = [
         </template>
       </Alert>
       <template v-else-if="isMobile">
+        <ResearchContacts
+          v-if="activity === 'contacts'"
+          :enrollment="selected"
+          :key="selected.id"
+          :patient-id="patientId"
+          @refresh="load(true)"
+        />
         <div
-          v-if="activity === 'tasks' && tasks.length > 0"
+          v-else-if="activity === 'tasks' && tasks.length > 0"
           class="flex flex-col gap-4"
         >
           <Card
@@ -565,6 +579,13 @@ const recordColumns = [
           :description="activity === 'tasks' ? '暂无研究任务' : '暂无随访记录'"
         />
       </template>
+      <ResearchContacts
+        v-else-if="activity === 'contacts'"
+        :enrollment="selected"
+        :key="selected.id"
+        :patient-id="patientId"
+        @refresh="load(true)"
+      />
       <Table
         v-else-if="activity === 'tasks'"
         :columns="taskColumns"

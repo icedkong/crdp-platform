@@ -1705,6 +1705,51 @@ class PlatformTenantModuleMySqlIT {
                     assertTrue(detail.get("projectName") instanceof String);
                     assertEquals("首次采集（示例）", ((Map<?, ?>) detail.get("record")).get("nodeName"));
 
+                    // RS-REQ-02：患者概览的项目标签与最近研究活动只从获授权入组计算——项目成员看得到；
+                    // 有患者范围但不是成员的医生看不到（不能从摘要或数量推断参与），时间轴也不含研究记录
+                    String patientPath = "/api/hospital/followup/patients/" + f.patient;
+                    String summaryPath = patientPath + "/summary";
+                    Map<?, ?> memberResearch =
+                            (Map<?, ?>)
+                                    data(request(HttpMethod.GET, summaryPath, token, null))
+                                            .get("research");
+                    assertTrue(
+                            ((List<?>) memberResearch.get("projects"))
+                                    .stream()
+                                            .map(x -> (Map<?, ?>) x)
+                                            .anyMatch(
+                                                    x ->
+                                                            f.projectId.equals(
+                                                                    String.valueOf(
+                                                                            x.get("projectId")))),
+                            "项目成员的概览带该患者的项目标签");
+                    assertEquals(
+                            day,
+                            String.valueOf(
+                                    ((Map<?, ?>) memberResearch.get("latest")).get("visitDate")));
+                    Map<?, ?> outsiderResearch =
+                            (Map<?, ?>)
+                                    data(request(HttpMethod.GET, summaryPath, f.doctor, null))
+                                            .get("research");
+                    assertEquals(0, ((List<?>) outsiderResearch.get("projects")).size());
+                    assertEquals(null, outsiderResearch.get("latest"));
+                    assertTrue(
+                            ((List<?>)
+                                            data(request(
+                                                            HttpMethod.GET,
+                                                            patientPath + "/followup-timeline",
+                                                            f.doctor,
+                                                            null))
+                                                    .get("items"))
+                                    .stream()
+                                            .map(x -> (Map<?, ?>) x)
+                                            .noneMatch(
+                                                    x ->
+                                                            recordId.equals(
+                                                                    String.valueOf(
+                                                                            x.get("recordId")))),
+                            "普通时间轴不出现研究记录");
+
                     assertEquals(
                             "COMPLETED",
                             ((List<?>)
@@ -2201,6 +2246,14 @@ class PlatformTenantModuleMySqlIT {
                     aSummary.get(metric.toLowerCase(java.util.Locale.ROOT)),
                     data(drill).get("total"));
             assertEquals(((Number) data(drill).get("total")).intValue(), items.size());
+            // RS-16：明细行带显示用的标签；患者姓名与病案号按接收人的字段策略脱敏，不给明文
+            Map<?, ?> row = (Map<?, ?>) items.getFirst();
+            assertNotNull(row.get("patientName"), "明细行应带患者姓名（脱敏）");
+            assertNotNull(row.get("mrn"), "明细行应带病案号（脱敏）");
+            assertNotNull(row.get("wardLabel"), "明细行应带病区");
+            assertNotNull(row.get("doctorLabel"), "明细行应带责任医生");
+            assertFalse(row.get("patientName").toString().contains("研究患者（示例）"), "姓名不给明文");
+            assertFalse(row.get("mrn").toString().contains("研究病案（示例）"), "病案号不给明文");
         }
         var enrollments =
                 pageItems(
@@ -2929,6 +2982,18 @@ class PlatformTenantModuleMySqlIT {
         var bCommitted =
                 post(Map.of("baseVersion", data(bReady).get("version")), bJob + "/confirm", token);
         assertEquals("COMMITTED", data(bCommitted).get("status"));
+        // RS-16：作业列表只列本项目、本人创建的作业
+        String aJobId = String.valueOf(data(committed).get("id"));
+        assertTrue(
+                pageItems(request(HttpMethod.GET, aPath, token, null)).stream()
+                        .map(row -> String.valueOf(((Map<?, ?>) row).get("id")))
+                        .anyMatch(aJobId::equals),
+                "A 项目的作业列表应包含本次作业");
+        assertTrue(
+                pageItems(request(HttpMethod.GET, bPath, token, null)).stream()
+                        .map(row -> String.valueOf(((Map<?, ?>) row).get("id")))
+                        .noneMatch(aJobId::equals),
+                "B 项目的作业列表不含 A 项目的作业");
         assertEquals(
                 aOriginal + 1,
                 pageItems(request(HttpMethod.GET, a + "/records", token, null)).size());

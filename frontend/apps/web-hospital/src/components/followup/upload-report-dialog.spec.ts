@@ -32,6 +32,17 @@ vi.mock('#/api/core/report', () => ({
 vi.mock('#/api/core/contact', () => ({
   fetchPatientContacts: (...args: unknown[]) => fetchPatientContacts(...args),
 }));
+// RS-16：从研究记录页打开时走研究接口（报告固定归档到该记录）
+const researchApi = vi.hoisted(() => ({
+  createResearchReport: vi.fn(),
+  uploadResearchFile: vi.fn(),
+}));
+vi.mock('#/api/core/research-report', () => ({
+  createResearchReport: (...args: unknown[]) =>
+    researchApi.createResearchReport(...args),
+  uploadResearchFile: (...args: unknown[]) =>
+    researchApi.uploadResearchFile(...args),
+}));
 vi.mock('#/api/core/file', () => ({
   fetchUploadPolicy: (...args: unknown[]) => fetchUploadPolicy(...args),
   getFilePreviewUrl: (...args: unknown[]) => getFilePreviewUrl(...args),
@@ -900,5 +911,102 @@ describe('e24-t07 UploadReportDialog（弹窗高度：dvh 可用则跟随可视�
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('rs16 UploadReportDialog 研究记录口径（RS-16）', () => {
+  it('位置固定不可选（不取位置树），附件上传走研究接口并绑定该记录', async () => {
+    researchApi.uploadResearchFile.mockImplementation(
+      async (_p: unknown, _e: unknown, _r: unknown, file: File) => ({
+        fileId: `r-${file.name}`,
+        format: 'png',
+        mime: 'image/png',
+        originalName: file.name,
+        pages: 1,
+        sha256: 'hash',
+        size: file.size,
+      }),
+    );
+    const wrapper = await mountDialog({
+      research: { enrollmentId: '21', recordId: '31' },
+    });
+    expect(
+      document.body.querySelector('[data-testid="research-fixed-location"]'),
+    ).not.toBeNull();
+    expect(fetchReportLocations).not.toHaveBeenCalled();
+    const vm = wrapper.vm as unknown as {
+      customRequest: (options: {
+        file: File;
+        onError: (error: Error) => void;
+        onSuccess: (value: unknown) => void;
+      }) => Promise<void>;
+      files: Array<{ fileId: string }>;
+    };
+    await vm.customRequest({
+      file: new File(['x'], 'a.png'),
+      onError: () => {},
+      onSuccess: () => {},
+    });
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(researchApi.uploadResearchFile).toHaveBeenCalledWith(
+      '301',
+      '21',
+      '31',
+      expect.any(File),
+    );
+    expect(vm.files[0]?.fileId).toBe('r-a.png');
+  });
+
+  it('创建报告走研究接口：位置由路径固定，不带普通随访的沟通记录关联', async () => {
+    researchApi.uploadResearchFile.mockImplementation(
+      async (_p: unknown, _e: unknown, _r: unknown, file: File) => ({
+        fileId: `r-${file.name}`,
+        format: 'png',
+        mime: 'image/png',
+        originalName: file.name,
+        pages: 1,
+        sha256: 'hash',
+        size: file.size,
+      }),
+    );
+    researchApi.createResearchReport.mockResolvedValue({
+      fileCount: 1,
+      id: '900',
+      locationCount: 1,
+      name: '血常规（示例）',
+      reportDate: '2026-12-03',
+      typeCode: 'LAB',
+      typeName: '检验',
+    });
+    const wrapper = await mountDialog({
+      research: { enrollmentId: '21', recordId: '31' },
+    });
+    const vm = wrapper.vm as unknown as {
+      customRequest: (options: {
+        file: File;
+        onError: (error: Error) => void;
+        onSuccess: (value: unknown) => void;
+      }) => Promise<void>;
+      onNameChange: (id: string) => void;
+      onTypeChange: (code: string) => void;
+    };
+    await vm.customRequest({
+      file: new File(['x'], 'a.png'),
+      onError: () => {},
+      onSuccess: () => {},
+    });
+    await pickTypeAndName(wrapper, 'LAB', '12');
+    await clickSubmit(wrapper);
+    expect(createReport).not.toHaveBeenCalled();
+    expect(researchApi.createResearchReport).toHaveBeenCalledTimes(1);
+    const [patient, enrollment, record, payload] =
+      researchApi.createResearchReport.mock.calls.at(0) ?? [];
+    expect([patient, enrollment, record]).toEqual(['301', '21', '31']);
+    expect(
+      (payload as { contactLogId?: null | string }).contactLogId,
+    ).toBeFalsy();
+    expect((payload as { fileIds: string[] }).fileIds).toEqual(['r-a.png']);
+    expect(wrapper.emitted('created')).toHaveLength(1);
+    expect(wrapper.emitted('update:open')?.[0]).toEqual([false]);
   });
 });

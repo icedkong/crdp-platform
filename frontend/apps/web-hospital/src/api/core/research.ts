@@ -124,13 +124,13 @@ export function publishResearchProtocol(
 const patientPath = (patient: string) =>
   `/research/patients/${encodeURIComponent(patient)}`;
 
-function enrollmentPath(patient: string, enrollment: string) {
+export function enrollmentPath(patient: string, enrollment: string) {
   return apiPath(
     `${patientPath(patient)}/enrollments/${encodeURIComponent(enrollment)}`,
   );
 }
 
-function pagination(pageNo: number) {
+export function pagination(pageNo: number) {
   return { params: { pageNo, pageSize: 20 } };
 }
 
@@ -183,6 +183,13 @@ export function listResearchWork(project: string, pageNo: number) {
   return requestClient.get<PageView<ResearchWorkItem>>(
     apiPath(`${projects}/${project}/dashboard/tasks`),
     pagination(pageNo),
+  );
+}
+
+/** 研究任务定位（站内信 RESEARCH_TASK 落点，RS-12）：返回当前用户可访问的任务及其患者、入组；越项目、越患者范围或不存在均为 40400。 */
+export function locateResearchTask(task: string) {
+  return requestClient.get<ResearchWorkItem>(
+    apiPath(`/research/tasks/${encodeURIComponent(task)}`),
   );
 }
 

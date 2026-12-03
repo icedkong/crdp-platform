@@ -8,7 +8,7 @@
  */
 
 /** 点击跳转的落点类型（后端 NoticeInboxService.TargetKind）。 */
-export type NoticeTargetType = 'PATIENT' | 'RECORD' | 'TASK';
+export type NoticeTargetType = 'PATIENT' | 'RECORD' | 'RESEARCH_TASK' | 'TASK';
 
 /** 跳转落点；无落点的消息（如每日汇总）target 为 undefined。 */
 export interface NoticeTarget {

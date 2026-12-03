@@ -10,9 +10,12 @@ import com.crdp.followup.stats.infra.mapper.ResearchStatsMapper.Option;
 import com.crdp.followup.stats.infra.mapper.ResearchStatsMapper.Workload;
 import com.crdp.framework.audit.AuditEntry;
 import com.crdp.framework.audit.AuditLogger;
+import com.crdp.framework.crypto.CryptoService;
+import com.crdp.framework.fieldpolicy.MaskedByPolicy;
 import com.crdp.framework.security.CurrentSession;
 import com.crdp.framework.security.SessionPrincipal;
 import com.crdp.framework.web.ApiException;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,13 +25,38 @@ public class ResearchStatsService {
     private final ResearchStatsMapper stats;
     private final ResearchEnrollmentMapper enrollments;
     private final AuditLogger audit;
+    private final CryptoService crypto;
 
     public ResearchStatsService(
-            ResearchStatsMapper stats, ResearchEnrollmentMapper enrollments, AuditLogger audit) {
+            ResearchStatsMapper stats,
+            ResearchEnrollmentMapper enrollments,
+            AuditLogger audit,
+            CryptoService crypto) {
         this.stats = stats;
         this.enrollments = enrollments;
         this.audit = audit;
+        this.crypto = crypto;
     }
+
+    /** 明细行。患者姓名与病案号解密后交给 {@code @MaskedByPolicy}，按接收人当前的字段策略脱敏——与患者列表同一口径， 列表不提供逐行明文。 */
+    public record DrillItem(
+            String enrollmentId,
+            String patientId,
+            String protocolId,
+            String itemId,
+            String recordId,
+            String status,
+            LocalDate enrolledOn,
+            LocalDate exitedOn,
+            LocalDate visitDate,
+            String source,
+            String formCode,
+            Integer formVersion,
+            @MaskedByPolicy(resource = "patient", field = "name") String patientName,
+            @MaskedByPolicy(resource = "patient", field = "medicalRecordNo") String mrn,
+            String wardLabel,
+            String doctorLabel,
+            String protocolLabel) {}
 
     public enum Metric {
         PATIENTS,
@@ -100,14 +128,42 @@ public class ResearchStatsService {
     }
 
     @Transactional
-    public ResearchAccessService.Page<Item> drill(
+    public ResearchAccessService.Page<DrillItem> drill(
             long project, Filter filter, Metric metric, int page, int size) {
         long user = authorize(project).userId();
         long offset = ResearchAccessService.offset(page, size);
         long count = stats.count(project, user, filter, metric.name());
-        var items = stats.list(project, user, filter, metric.name(), offset, size);
+        var items =
+                stats.list(project, user, filter, metric.name(), offset, size).stream()
+                        .map(this::toDrillItem)
+                        .toList();
         access(project, "查询研究统计明细", count);
         return new ResearchAccessService.Page<>(items, count, page, size);
+    }
+
+    private DrillItem toDrillItem(Item row) {
+        return new DrillItem(
+                row.enrollmentId(),
+                row.patientId(),
+                row.protocolId(),
+                row.itemId(),
+                row.recordId(),
+                row.status(),
+                row.enrolledOn(),
+                row.exitedOn(),
+                row.visitDate(),
+                row.source(),
+                row.formCode(),
+                row.formVersion(),
+                decrypt(row.nameCipher()),
+                decrypt(row.mrnCipher()),
+                row.wardLabel(),
+                row.doctorLabel(),
+                row.protocolLabel());
+    }
+
+    private String decrypt(String cipher) {
+        return cipher == null ? null : crypto.decrypt(cipher);
     }
 
     private void access(long project, String description, long count) {

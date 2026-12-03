@@ -1,10 +1,11 @@
 <script lang="ts" setup>
 import type { NoticeMessage } from '@crdp/api';
 
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Bell } from '@vben/icons';
+import { useUserStore } from '@vben/stores';
 
 import { colors, timings } from '@crdp/tokens';
 import { useIntervalFn } from '@vueuse/core';
@@ -24,10 +25,14 @@ import {
   markAllNoticeMessagesRead,
   markNoticeMessageRead,
 } from '#/api/core';
+import { locateResearchTask, openResearchTask } from '#/api/core/research';
+import { usePermission } from '#/reference/use-permission';
+import { researchRecordRoute } from '#/views/research/participation/logic';
 
 import {
   noticeJumpLocation,
   noticeTimeText,
+  researchTaskBlockReason,
   routeMatchIsRegistered,
   shouldMarkRead,
 } from './notice-bell-logic';
@@ -41,6 +46,8 @@ import {
 defineOptions({ name: 'NoticeBell' });
 
 const router = useRouter();
+const { hasPermission } = usePermission();
+const users = useUserStore();
 
 const PAGE_SIZE = 20;
 
@@ -48,6 +55,22 @@ const open = ref(false);
 const loading = ref(false);
 const unread = ref(0);
 const messages = ref<NoticeMessage[]>([]);
+
+/**
+ * RS-16：研究通知的标题与摘要只以服务端当前返回为准，前端不缓存。权限版本变化（项目撤权、角色调整）后
+ * 清空铃铛列表与未读数再重新拉取，已撤权的通知标题不留在界面上。
+ */
+watch(
+  () =>
+    (users.userInfo as null | { permissionVersion?: number })
+      ?.permissionVersion,
+  () => {
+    messages.value = [];
+    unread.value = 0;
+    if (open.value) void loadMessages();
+    else void refreshUnread();
+  },
+);
 
 /** 颜色全部取自 tokens（不写魔法数）；stylelint 不认 v-bind()，走 CSS 变量注入。 */
 const cssVars = {
@@ -102,6 +125,10 @@ async function onClickMessage(item: NoticeMessage) {
       message.error('操作失败，请稍后重试');
     }
   }
+  if (item.target?.type === 'RESEARCH_TASK') {
+    await jumpResearchTask(item.target.id);
+    return;
+  }
   const location = noticeJumpLocation(item, routeExists);
   if (location) {
     router.push(location);
@@ -109,6 +136,43 @@ async function onClickMessage(item: NoticeMessage) {
   }
   if (item.target) {
     message.info('该消息对应的页面尚未开放');
+  }
+}
+
+/**
+ * 研究任务通知（RS-12 / RS-16）：先定位任务（越项目、越范围或已撤权时 40400），再打开该次入组的研究记录。
+ * 整页表单在新标签打开；定位失败时只提示，不带出项目、患者或节点。
+ */
+async function jumpResearchTask(taskId: number) {
+  let task: Awaited<ReturnType<typeof locateResearchTask>> | null = null;
+  try {
+    task = await locateResearchTask(String(taskId));
+  } catch {
+    // 40400 或请求失败：按不存在处理
+  }
+  const reason = researchTaskBlockReason(
+    task,
+    hasPermission('research:record:edit'),
+  );
+  if (!task || reason) {
+    message.info(reason);
+    return;
+  }
+  try {
+    const record = await openResearchTask(
+      task.patientId,
+      task.enrollmentId,
+      task.taskId,
+    );
+    window.open(
+      router.resolve(
+        researchRecordRoute(task.patientId, task.enrollmentId, record.id),
+      ).href,
+      '_blank',
+      'noopener',
+    );
+  } catch {
+    message.error('研究记录打开失败，请稍后重试');
   }
 }
 

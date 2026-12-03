@@ -2,6 +2,7 @@ package com.crdp.followup.research.infra.mapper;
 
 import com.crdp.framework.datascope.IgnoreScope;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
@@ -12,7 +13,7 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 @IgnoreScope(reason = "应用层核验项目成员、作业创建者和每个有效行的患者范围；查询仅通过已校验作业主键")
 public interface ResearchImportMapper {
-    record Job(String id, String status, int version) {}
+    record Job(String id, String status, int version, LocalDateTime createdAt) {}
 
     record Row(
             int rowNo,
@@ -29,8 +30,17 @@ public interface ResearchImportMapper {
     void create(long project, long actor);
 
     @Select(
-            "SELECT id,status,version FROM rs_import_job WHERE id=#{id} AND project_id=#{project} AND created_by=#{actor} FOR UPDATE")
+            "SELECT id,status,version,created_at AS createdAt FROM rs_import_job WHERE id=#{id} AND project_id=#{project} AND created_by=#{actor} FOR UPDATE")
     Job lock(long project, long id, long actor);
+
+    @Select(
+            "SELECT id,status,version,created_at AS createdAt FROM rs_import_job WHERE project_id=#{project} AND created_by=#{actor}"
+                    + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}")
+    List<Job> list(long project, long actor, long offset, int size);
+
+    @Select(
+            "SELECT COUNT(*) FROM rs_import_job WHERE project_id=#{project} AND created_by=#{actor}")
+    long count(long project, long actor);
 
     @Select(
             "SELECT row_no AS rowNo,patient_id AS patientId,enrollment_id AS enrollmentId,node_id AS nodeId,visit_date AS visitDate,answers,issue,record_id AS recordId FROM rs_import_row WHERE job_id=#{job} ORDER BY enrollment_id,row_no")

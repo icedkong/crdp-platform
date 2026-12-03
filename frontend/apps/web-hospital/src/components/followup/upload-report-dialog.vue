@@ -11,6 +11,8 @@ import type { Dayjs } from 'dayjs';
 import type { PhotoUploadItem } from './photo-upload-queue';
 import type { CallContactOption, IndicatorRow } from './report-dialog-logic';
 
+import type { UploadProgressEvent } from '#/api/core/file';
+
 import { computed, reactive, ref, watch } from 'vue';
 
 import { reportIndicatorFlag, uploadFailureInfo } from '@crdp/api';
@@ -40,6 +42,10 @@ import {
   fetchCatalogReportTypes,
   fetchReportLocations,
 } from '#/api/core/report';
+import {
+  createResearchReport,
+  uploadResearchFile,
+} from '#/api/core/research-report';
 import { useBreakpoint } from '#/reference/use-breakpoint';
 import { usePermission } from '#/reference/use-permission';
 import { useWatermarkViewer } from '#/reference/use-watermark-viewer';
@@ -102,12 +108,19 @@ const props = defineProps<{
   patientId: string;
   /** 从基线分类 / 随访记录（整条或分组）内打开时预选该位置 */
   preset?: ReportLocationInput[];
+  /**
+   * RS-16：从研究记录页打开时传入。报告固定归档到这条研究记录（位置不可选，
+   * 不能关联普通随访的沟通记录），上传与创建走研究接口；不传即普通随访口径。
+   */
+  research?: null | { enrollmentId: string; recordId: string };
 }>();
 
 const emit = defineEmits<{
   created: [view: ReportCreatedView];
   'update:open': [open: boolean];
 }>();
+
+const isResearch = computed(() => Boolean(props.research));
 
 const types = ref<ReportCatalogType[]>([]);
 const typesLoading = ref(false);
@@ -222,7 +235,7 @@ async function processPhotoItem(id: string, session: number): Promise<void> {
   }
   photoQueue.value = markUploading(photoQueue.value, id);
   try {
-    const uploaded = await uploadFile(compressed.file, {
+    const uploaded = await uploadAttachment(compressed.file, {
       onUploadProgress: (event) => {
         if (session !== photoSession) return;
         photoQueue.value = applyProgress(
@@ -388,6 +401,11 @@ async function loadTypes() {
 }
 
 async function loadTree() {
+  // 研究记录的位置由路径固定，不取普通随访的位置树
+  if (isResearch.value) {
+    treeOptions.value = [];
+    return;
+  }
   treeLoading.value = true;
   try {
     treeOptions.value = await fetchReportLocations(props.patientId);
@@ -430,7 +448,11 @@ async function onTypeChange(code: string) {
   } finally {
     namesLoading.value = false;
   }
-  if (code === CALL_TYPE_CODE && contactOptions.value.length === 0) {
+  if (
+    code === CALL_TYPE_CODE &&
+    !isResearch.value &&
+    contactOptions.value.length === 0
+  ) {
     // 只在首次选「通话记录」时拉取（最近 100 条沟通记录足够覆盖关联候选）
     contactsLoading.value = true;
     try {
@@ -491,7 +513,7 @@ async function customRequest(options: {
   }
   uploading.value = true;
   try {
-    const uploaded = await uploadFile(compressed.file);
+    const uploaded = await uploadAttachment(compressed.file);
     files.value.push({
       fileId: uploaded.fileId,
       format: uploaded.format,
@@ -503,6 +525,24 @@ async function customRequest(options: {
   } finally {
     uploading.value = false;
   }
+}
+
+/**
+ * 附件上传：研究记录走研究接口（文件绑定该记录与上传人；接口不回传进度），否则走通用上传。
+ */
+function uploadAttachment(
+  file: File,
+  config?: { onUploadProgress?: (event: UploadProgressEvent) => void },
+) {
+  const target = props.research;
+  return target
+    ? uploadResearchFile(
+        props.patientId,
+        target.enrollmentId,
+        target.recordId,
+        file,
+      )
+    : uploadFile(file, config);
 }
 
 function removeFile(fileId: string) {
@@ -528,17 +568,17 @@ async function handleSubmit() {
   showErrors.value = true;
   if (
     hasReportFormError(errors.value) ||
-    (locations.value.length === 0 &&
+    (!isResearch.value &&
+      locations.value.length === 0 &&
       locationRequired(typeCode.value, contactLogId.value))
   ) {
     return;
   }
   submitting.value = true;
   try {
-    const created = await createReport({
+    const target = props.research;
+    const request = {
       conclusion: conclusion.value.trim() || null,
-      contactLogId:
-        typeCode.value === CALL_TYPE_CODE ? contactLogId.value : null,
       fields: {},
       fileIds: files.value.map((item) => item.fileId),
       findings: findings.value.trim() || null,
@@ -549,9 +589,23 @@ async function handleSubmit() {
       patientId: props.patientId,
       reportDate: reportDate.value?.format('YYYY-MM-DD') ?? '',
       typeCode: typeCode.value ?? '',
-    });
+    };
+    const created = target
+      ? await createResearchReport(
+          props.patientId,
+          target.enrollmentId,
+          target.recordId,
+          request,
+        )
+      : await createReport({
+          ...request,
+          contactLogId:
+            typeCode.value === CALL_TYPE_CODE ? contactLogId.value : null,
+        });
     message.success(
-      `报告单已保存：${created.typeName}，位置 ${created.locationCount} 个`,
+      target
+        ? `报告单已归档到本研究记录：${created.typeName}`
+        : `报告单已保存：${created.typeName}，位置 ${created.locationCount} 个`,
     );
     emit('created', created);
     emit('update:open', false);
@@ -629,7 +683,7 @@ defineExpose({
 
       <!-- E16-T08 / A-ATT-017：通话记录可选关联某条沟通记录，录音即附件（同一批文件，两处同一数据） -->
       <FormItem
-        v-if="typeCode === 'CALL'"
+        v-if="typeCode === 'CALL' && !research"
         label="关联沟通记录"
         data-testid="call-contact-link"
       >
@@ -707,7 +761,13 @@ defineExpose({
         />
       </FormItem>
 
+      <FormItem v-if="research" label="位置">
+        <p class="hint" data-testid="research-fixed-location">
+          报告固定归档到当前研究记录，位置不可修改。
+        </p>
+      </FormItem>
       <FormItem
+        v-else
         label="位置"
         :required="locationRequired(typeCode, contactLogId)"
       >

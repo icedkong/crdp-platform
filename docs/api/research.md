@@ -99,7 +99,7 @@
 
 | 方法与路径 | 权限及行为 |
 | --- | --- |
-| GET /reports | `research:report:view`。分页返回报告元数据与附件 ID |
+| GET /reports | `research:report:view`。分页返回报告元数据（含上传人显示名 creatorName、上传时间 createdAt）、附件 ID（fileIds）与附件信息（files：fileId、format、name，供预览与下载；RS-16） |
 | POST /files | `research:report:upload`。multipart file 上传，沿用真实类型、限额及扫描检查，文件绑定该记录与上传人 |
 | POST /reports | `research:report:upload`。沿用报告类型、名称、日期、指标及附件契约。位置由路径确定，提交 locations 时每项必须与该记录及固定版本一致 |
 | GET /reports/{id}/mapping/preview | `research:report:map`。按配置计算对该记录固定表单版本的写入候选 |
@@ -118,13 +118,14 @@ H5 沿用 `/api/h5/upload/{token}` 系列接口。研究二维码信息的 fixed
 | GET /template | 传 patientId、enrollmentId、nodeId、visitDate。按目标入组锁定的模板生成空白 XLSX |
 | POST / | multipart 字段 file。暂存并逐行预检，返回作业状态和问题 |
 | GET /{jobId} | 读取作业状态和预检问题 |
+| GET / | 分页查看本人在本项目创建的作业（id 倒序）；各有效行的患者已不在本人数据范围内的作业不返回，与单个作业的查询同口径（RS-16） |
 | POST /{jobId}/retry | multipart 字段 file，查询参数 baseVersion。使用新工作簿替换待提交数据并重新预检 |
 | POST /{jobId}/confirm | JSON {baseVersion}。在同一事务中复核目标并写入全部随访记录 |
 | POST /{jobId}/rollback | JSON {baseVersion}。整批撤回该作业创建的随访记录 |
 
 工作簿只有一个工作表，前四列为 `patientId`、`enrollmentId`、`nodeId`、`visitDate`。ID 和 ISO 日期建议以文本填写，避免 Excel 修改长 ID 或日期格式。其余列使用表单字段编码，展示名称相同的字段仍按各行固定版本映射。每行只接收目标研究表单中的非敏感 JSON 字段。工作簿最多 5000 行数据和 1024 列。
 
-作业返回 id、status、version、total、issues。状态为 INVALID、READY、COMMITTED、ROLLED_BACK。issues 只含行号 rowNo 和原因 code，例如 INVALID_ID_OR_DATE、TARGET_UNAVAILABLE、FIELD_NOT_IN_TEMPLATE、FIELD_VALIDATION。随访记录按独立补录写入，字段历史记为导入。确认失败后可重试，原版本重复确认或撤回返回已有结果。版本冲突返回 40900。存在预检问题、记录已修改、已有有效报告或附件、或者目标入组已结束时，对应提交或整批撤回返回 40901。
+作业返回 id、status、version、total、issues 和创建时间 createdAt（北京时间，带时区）。状态为 INVALID、READY、COMMITTED、ROLLED_BACK。issues 只含行号 rowNo 和原因 code，例如 INVALID_ID_OR_DATE、TARGET_UNAVAILABLE、FIELD_NOT_IN_TEMPLATE、FIELD_VALIDATION。随访记录按独立补录写入，字段历史记为导入。确认失败后可重试，原版本重复确认或撤回返回已有结果。版本冲突返回 40900。存在预检问题、记录已修改、已有有效报告或附件、或者目标入组已结束时，对应提交或整批撤回返回 40901。
 
 联系和对比前缀为 `/api/hospital/research/patients/{patientId}/enrollments/{enrollmentId}`，读取需当前项目成员身份及患者范围。联系写入还要求入组处于 ACTIVE。
 
@@ -160,7 +161,7 @@ H5 沿用 `/api/h5/upload/{token}` 系列接口。研究二维码信息的 fixed
 | GET / | `research:stats:view`。返回 patients、enrollments、visits 三项指标 |
 | GET /filters | `research:stats:view`。仅返回可见入组对应的方案、病区和责任医生选项 |
 | GET /doctor-workload | `research:stats:view`。按患者当前责任医生分组返回同样的三项指标 |
-| GET /drill | `research:stats:view`。传 metric（PATIENTS、ENROLLMENTS 或 VISITS），返回对应明细分页与总数 |
+| GET /drill | `research:stats:view`。传 metric（PATIENTS、ENROLLMENTS 或 VISITS），返回对应明细分页与总数；明细行带患者姓名与病案号（按接收人字段策略脱敏，与患者列表同口径）及病区、责任医生、方案标签（RS-16） |
 | POST /exports | `research:stats:export`，二次认证。JSON 包含 metric、可选筛选和 reason，固化已授权的导出行 |
 | GET /exports | `research:stats:export`。分页查看仍有权访问的本人导出作业 |
 | GET /exports/{jobId} | `research:stats:export`。读取本人作业状态 |
@@ -170,4 +171,4 @@ H5 沿用 `/api/h5/upload/{token}` 系列接口。研究二维码信息的 fixed
 
 汇总、责任医生分组、钻取和导出支持相同的可选筛选 protocolId、wardId、doctorId。doctorId=0 表示未分配责任医生。钻取和作业列表采用 pageNo、pageSize 分页。患者数在选择范围内按患者主档去重。入组次数含已退出的历史入组，重新加入增加一次。完成访视数按已提交、已登记实际日期且未删除的研究随访记录计数，包含已提交补录。提醒任务确认、草稿及已撤回记录不计入访视。
 
-导出权限 `research:stats:export` 是敏感权限（平台库 V124）：默认不在可分配范围、也不授给任何角色，须平台端按租户放开（原因必填）后再授予角色；未放开时导出接口返回 40300。取得该权限的租户管理员可直接进入异步生成，其他申请由具备审批权限及完整数据范围的项目成员处理。作业状态为 PENDING_APPROVAL、GENERATING、READY、REJECTED、FAILED。生成时复核申请人权限和申请快照中的每一行。下载再次复核项目成员、申请人和整个文件的数据范围。生成后 24 小时内可下载，文件按带水印的 UTF-8 CSV 交付，单次最多 10000 行。访视明细保留表单编码、固定表单版本、非敏感字段编码、单位及原始选项编码。可解析的选项显示名按生成时模板关联的字典提供。
+导出权限 `research:stats:export` 是敏感权限（平台库 V124）：默认不在可分配范围、也不授给任何角色，须平台端按租户放开（原因必填）后再授予角色；未放开时导出接口返回 40300。取得该权限的租户管理员可直接进入异步生成，其他申请由具备审批权限及完整数据范围的项目成员处理。作业状态为 PENDING_APPROVAL、GENERATING、READY、REJECTED、FAILED。作业视图带申请人账号 applicantName、申请时固化的筛选 filter；已驳回的作业带审批意见 approveComment（RS-16）。生成时复核申请人权限和申请快照中的每一行。下载再次复核项目成员、申请人和整个文件的数据范围。生成后 24 小时内可下载，文件按带水印的 UTF-8 CSV 交付，单次最多 10000 行。访视明细保留表单编码、固定表单版本、非敏感字段编码、单位及原始选项编码。可解析的选项显示名按生成时模板关联的字典提供。

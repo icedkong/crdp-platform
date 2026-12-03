@@ -38,6 +38,12 @@ export interface PatientDeviceCard {
 }
 
 /** 患者概览（PatientHeader 数据，components.md §4）：name / patientNo 为脱敏值。 */
+export interface PatientResearchOverview {
+  latest: null | { nodeName: null | string; visitDate: null | string };
+  /** 同一项目多次入组只列一次，状态取最近一次入组。 */
+  projects: Array<{ projectId: string; projectName: string; status: string }>;
+}
+
 export interface PatientOverview {
   actions: string[];
   admissionDate?: null | string;
@@ -61,6 +67,11 @@ export interface PatientOverview {
   patientType?: null | string;
   /** 本患者待录入扫描件数（E21-T22 / C-PAT-010、C-SCAN-011）：scan_progress 关闭为 null。 */
   pendingScanCount?: null | number;
+  /**
+   * RS-REQ-02：项目标签与最近研究活动，只从获授权入组计算（当前用户是项目成员且患者在本人数据范围内）。
+   * 无授权时 projects 为空、latest 为 null——不能据此推断患者的参与情况。
+   */
+  research?: null | PatientResearchOverview;
   responsibleName?: null | string;
   status: string;
   surgeryDate?: null | string;
@@ -202,6 +213,26 @@ export function deviceText(overview: PatientOverview): string {
 export function deviceEriText(overview: PatientOverview): string {
   const eri = overview.device?.eri;
   return eri ? `ERI：${eri}` : '';
+}
+
+/**
+ * 研究行文案（RS-REQ-02）：「参与研究：课题甲（在组） · 最近研究活动 1 年随访 2026-11-20」。
+ * 后端没有返回获授权的项目（无授权、模块未开通）时返回空串——整行不显示，不提示「还有未授权项目」。
+ */
+export function researchLineText(overview: PatientOverview): string {
+  const research = overview.research;
+  if (!research || research.projects.length === 0) return '';
+  const tags = research.projects
+    .map(
+      (item) =>
+        `${item.projectName}（${item.status === 'ACTIVE' ? '在组' : '已退出'}）`,
+    )
+    .join('、');
+  const latest = research.latest;
+  const activity = latest?.visitDate
+    ? ` · 最近研究活动 ${latest.nodeName ?? '随访'} ${latest.visitDate}`
+    : '';
+  return `参与研究：${tags}${activity}`;
 }
 
 /**

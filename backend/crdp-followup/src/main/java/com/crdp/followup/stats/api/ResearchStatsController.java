@@ -2,9 +2,9 @@ package com.crdp.followup.stats.api;
 
 import com.crdp.followup.research.app.ResearchAccessService.Page;
 import com.crdp.followup.stats.app.ResearchStatsService;
+import com.crdp.followup.stats.app.ResearchStatsService.DrillItem;
 import com.crdp.followup.stats.app.ResearchStatsService.Options;
 import com.crdp.followup.stats.infra.mapper.ResearchStatsMapper.Counts;
-import com.crdp.followup.stats.infra.mapper.ResearchStatsMapper.Item;
 import com.crdp.followup.stats.infra.mapper.ResearchStatsMapper.Workload;
 import com.crdp.framework.security.RequireModule;
 import com.crdp.framework.security.RequiresPermission;
@@ -59,7 +59,7 @@ public class ResearchStatsController {
     @GetMapping("/drill")
     @RequireModule("research")
     @RequiresPermission("research:stats:view")
-    public ApiResponse<Page<Item>> drill(
+    public ApiResponse<Page<DrillItem>> drill(
             @PathVariable long project,
             @RequestParam String metric,
             @RequestParam(required = false) Long protocolId,

@@ -1,6 +1,7 @@
 package com.crdp.followup.research.app;
 
 import com.crdp.followup.importer.app.ImportJobService;
+import com.crdp.followup.research.app.ResearchAccessService.Page;
 import com.crdp.followup.research.infra.mapper.ResearchEnrollmentMapper;
 import com.crdp.followup.research.infra.mapper.ResearchImportMapper;
 import com.crdp.followup.research.infra.mapper.ResearchImportMapper.Job;
@@ -14,6 +15,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.InputStream;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -54,7 +58,14 @@ public class ResearchImportService {
 
     public record Issue(int rowNo, String code) {}
 
-    public record View(String id, String status, int version, int total, List<Issue> issues) {}
+    /** 作业视图。createdAt 是北京时间（Asia/Shanghai）带时区的时间。 */
+    public record View(
+            String id,
+            String status,
+            int version,
+            int total,
+            List<Issue> issues,
+            OffsetDateTime createdAt) {}
 
     @Transactional
     public byte[] template(long project, long patient, long enrollment, long node, LocalDate date) {
@@ -87,6 +98,29 @@ public class ResearchImportService {
         visibleRows(project, actor, imports.rows(id));
         imports.clear(id);
         return replace(project, id, actor, input);
+    }
+
+    /** 本人在本项目创建的作业，按 id 倒序。各有效行的患者已不在本人数据范围内的作业不返回，与单个作业的查询同口径。 */
+    @Transactional
+    public Page<View> page(long project, int pageNo, int pageSize) {
+        long actor = authorize(project);
+        long offset = ResearchAccessService.offset(pageNo, pageSize);
+        long count = imports.count(project, actor);
+        List<View> items = new ArrayList<>();
+        for (Job job : imports.list(project, actor, offset, pageSize)) {
+            var rows = imports.rows(Long.parseLong(job.id()));
+            if (rows.stream().allMatch(row -> visible(project, actor, row))) {
+                items.add(view(job, rows));
+            }
+        }
+        audit.append(
+                AuditEntry.dataAccess("research", "BATCH_QUERY")
+                        .objectType("rs_import_job")
+                        .objectId(String.valueOf(project))
+                        .description("查询研究导入作业")
+                        .recordCount((long) items.size())
+                        .build());
+        return new Page<>(items, count, pageNo, pageSize);
     }
 
     @Transactional
@@ -176,13 +210,18 @@ public class ResearchImportService {
 
     private void visibleRows(long project, long actor, List<Row> rows) {
         for (Row row : rows) {
-            if (row.issue() != null) continue;
-            var target =
-                    scope.visible(row.patientId())
-                            ? scope.context(row.enrollmentId(), row.patientId(), actor)
-                            : null;
-            if (target == null || target.projectId() != project) throw missing();
+            if (!visible(project, actor, row)) throw missing();
         }
+    }
+
+    /** 预检有问题的行没有有效目标，不参与范围判断；有效行的入组必须仍属于本项目且在本人数据范围内。 */
+    private boolean visible(long project, long actor, Row row) {
+        if (row.issue() != null) return true;
+        var target =
+                scope.visible(row.patientId())
+                        ? scope.context(row.enrollmentId(), row.patientId(), actor)
+                        : null;
+        return target != null && target.projectId() == project;
     }
 
     private Map<String, Object> answers(Row row) {
@@ -200,7 +239,15 @@ public class ResearchImportService {
                         .map(row -> new Issue(row.rowNo(), row.issue()))
                         .sorted(java.util.Comparator.comparingInt(Issue::rowNo))
                         .toList();
-        return new View(job.id(), job.status(), job.version(), rows.size(), issues);
+        return new View(
+                job.id(),
+                job.status(),
+                job.version(),
+                rows.size(),
+                issues,
+                job.createdAt() == null
+                        ? null
+                        : job.createdAt().atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime());
     }
 
     private void log(long id, String event, int count) {

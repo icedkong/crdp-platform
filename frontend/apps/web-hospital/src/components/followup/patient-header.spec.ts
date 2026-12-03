@@ -207,3 +207,33 @@ describe('e21-t22 PatientHeader：C 器械卡片与待录入扫描件数（C-PAT
     expect(wrapper.text()).toContain('ERI：正常');
   });
 });
+
+describe('rs16 PatientHeader 研究行（RS-REQ-02）', () => {
+  it('获授权时显示项目标签与最近研究活动；没有获授权的项目时整行不出现', () => {
+    const withResearch = overview({
+      research: {
+        latest: { nodeName: '1 年随访（示例）', visitDate: '2026-11-20' },
+        projects: [
+          { projectId: '21', projectName: '课题甲（示例）', status: 'ACTIVE' },
+        ],
+      },
+    });
+    const wrapper = mount(PatientHeader, {
+      attachTo: document.body,
+      props: { overview: withResearch },
+    });
+    expect(wrapper.get('[data-testid=patient-research-line]').text()).toContain(
+      '参与研究：课题甲（示例）（在组） · 最近研究活动 1 年随访（示例） 2026-11-20',
+    );
+    wrapper.unmount();
+    document.body.innerHTML = '';
+
+    const plain = mount(PatientHeader, {
+      attachTo: document.body,
+      props: { overview: overview() },
+    });
+    expect(plain.find('[data-testid=patient-research-line]').exists()).toBe(
+      false,
+    );
+  });
+});
