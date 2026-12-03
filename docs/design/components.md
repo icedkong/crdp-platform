@@ -90,14 +90,17 @@ type FeatureCode =
   | 'eri_cycle'          // 接近 ERI 加密随访 / ERI 标记（C-FU-006）
   | 'compare_highlight'  // 与上次对比标红（A-FU-027、C-FU-010）
   // 线框“预览控制”里有、仓库还没有的（编码为推断，待确认，新增时走 Flyway）：
-  | 'param_trend'        // 参数趋势页签（C-FU-012）
   | 'next_visit_as_plan' // 下次随访时间 = 计划日期（C-FU-005）
   | 'baseline_lock'      // 基线锁定（A-PAT-006）
-  // 已随任务落 Flyway（默认 0，医院 C 随租户配置打开）：
-  | 'report_inbox';      // 待归档区（C-SCAN-009，P1；followup V138，菜单 354 /followup/report-inbox，E21-T16）
+  // 已随任务落 Flyway（默认 0，医院 C 由平台端在「租户详情 · 功能开关」打开，pages.md §11.1）：
+  | 'record_edit_submitted' // 修改已提交记录须另持 followup:record:edit-submitted（C-FU-026；无行 = 关闭）
+  | 'param_trend'          // 参数趋势页签（C-FU-012）
+  | 'record_sequence_no'   // 随访序号自动编号与重排（C-FU-018）
+  | 'remote_monitor_record' // 远程监测记录（C-FU-025）
+  | 'report_inbox';        // 待归档区（C-SCAN-009，P1；followup V138，菜单 354 /followup/report-inbox，E21-T16）
 ```
 
-- 功能开关存租户库 `cfg_feature`（`feature_code`, `enabled`），由独立端点 `GET /api/hospital/auth/features` 下发 `{ featureCode: enabled }`（OQ-03 定稿，E19-T04 已实现；未配置的开关不在返回里＝默认关闭）；`useFeature` 已落地（`apps/web-hospital/src/reference/use-feature.ts`，会话内缓存一次）。样板页的 fixture `features` 仅参考页用，见 `reference-pages.md`。
+- 功能开关存租户库 `cfg_feature`（`feature_code`, `enabled`），由独立端点 `GET /api/hospital/auth/features` 下发 `{ featureCode: enabled }`（OQ-03 定稿，E19-T04 已实现；未配置的开关不在返回里＝默认关闭）；`useFeature` 已落地（`apps/web-hospital/src/reference/use-feature.ts`，会话内缓存，权限刷新时重新拉取）。开关目录统一登记在后端 `FeatureCatalog`（13 个，清单见 pages.md §11.1）：平台端在「租户详情 · 功能开关」按租户开通 / 关闭并写审计（RS-27），新增开关 = Flyway 脚本落行 + 目录登记（有单测核对种子、迁移与各处常量都在目录里）。样板页的 fixture `features` 仅参考页用，见 `reference-pages.md`。
 - 关闭的功能：页签、按钮、卡片**直接隐藏**，不置灰；对应接口后端仍按开关 40301 兜底（AGENTS §5.7）。
 
 ### 1.4 `useAutoSave(options)`（随访表单、基线分节编辑共用）

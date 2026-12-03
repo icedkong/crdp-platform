@@ -47,6 +47,7 @@ import {
   toFormModel,
   validateTenantForm,
 } from './detail';
+import FeaturesTab from './features-tab.vue';
 import {
   EMPTY_EXPIRY_FORM,
   toExpireRequest,
@@ -299,6 +300,10 @@ onMounted(load);
           </TabPane>
           <TabPane key="modules" tab="模块">
             <ModulesTab :tenant-id="tenantId" />
+          </TabPane>
+          <!-- RS-27：功能开关（读接口与写接口同要 platform:tenant:edit，无权限不显示页签） -->
+          <TabPane v-if="canEdit" key="features" tab="功能开关">
+            <FeaturesTab :tenant-id="tenantId" />
           </TabPane>
           <TabPane v-if="canScopeView" key="scope" tab="授权范围">
             <ScopeTab :tenant-id="tenantId" />
