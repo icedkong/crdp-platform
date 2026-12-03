@@ -50,11 +50,11 @@ PR #272 的 CI：前端通过；后端在「格式、编译与测试」一步失
 
 ### 合并前修复执行记录（2026-12-02）
 
-以下各项在 #272 的分支上完成，与 RS-01～RS-15 一起提交；尚未推送，CI 结果以推送后为准。
+以下各项在 #272 的分支上完成，与 RS-01～RS-15 一起提交。#271 已先行合并（main 8048ae41），#272 的分支随后合入了 main；下表的本地验证是合入 main 之后重新跑的，CI 结果以推送后为准。
 
 | 编号 | 结果 | 依据 |
 | --- | --- | --- |
-| F1 | 完成；Trivy 未验证 | 全新库上 `CRDP_IT_MYSQL_PORT=13306 mvn -B spotless:check test`：__CLASSES__ 个测试类、__TOTAL__ 个用例全部通过（`crdp-server` __SERVER__ 个），0 失败 0 错误、报告里没有跳过的用例；只有 `PreviewSandboxIT` 因需要预览转换镜像（Docker）没有执行，由 CI 覆盖。修复的失败：`PlanSwitchIT`（只在 31 天的月份失败，窗口开启日随月份天数漂移）、`ContactLogIT`（OQR-07 之后预览须登录，断言过期）、`TenantOnboardingServiceMySqlIT`（期望的迁移版本改为取自模块登记）、`PermissionScopeMaskingIT` / `DataScopeMaskingIT`（普通数据的造数与断言改走 legacy 视图；「研究项目」范围类型不能再经服务保存）、`PlatformTenantScopeMySqlIT`（清理写死了 9 个敏感权限、只重建随访模板，改为快照还原）、`MenuSyncServiceTest`（种子里多了科研行）、`DeviceContextIT`（清理时重新注入了器械字段，连带 8 个配置模板用例失败）、`PlatformTenantModuleMySqlIT`（见 F5）。前端依赖：锁文件内升级 `cross-spawn` 7.0.6 → 7.1.2、`tar` 7.5.22 → 7.5.24；`check_frontend_audit.py` 的例外改为可限定引入路径（zod 1 条不限路径；tar 16 条只限 `internal/vite-config > nitropack` 这条构建期依赖链，换路径进来仍然阻断）。本机没有 Docker，安全作业里的 Trivy 镜像扫描无法在本地验证 |
+| F1 | 完成；Trivy 未在本机验证 | 合入 main（#271）之后，全新库上按字母序跑 `CRDP_IT_MYSQL_PORT=13306 mvn -B spotless:check test`：487 个测试类、3611 个用例全部通过（`crdp-server` 267 个测试类），0 失败 0 错误、报告里没有跳过的用例；只有 `PreviewSandboxIT` 因需要预览转换镜像（Docker）没有执行，由 CI 覆盖。修复的失败：`PlanSwitchIT`（只在 31 天的月份失败，窗口开启日随月份天数漂移）、`ContactLogIT`（OQR-07 之后预览须登录，断言过期）、`TenantOnboardingServiceMySqlIT`（期望的迁移版本改为取自模块登记）、`PermissionScopeMaskingIT` / `DataScopeMaskingIT`（普通数据的造数与断言改走 legacy 视图；「研究项目」范围类型不能再经服务保存）、`PlatformTenantScopeMySqlIT`（清理写死了 9 个敏感权限、只重建随访模板，改为快照还原；另有两处执行顺序依赖，见本行末尾）、`MenuSyncServiceTest`（种子里多了科研行）、`DeviceContextIT`（清理时重新注入了器械字段，连带 8 个配置模板用例失败）、`PlatformTenantModuleMySqlIT`（见 F5）。前端依赖：锁文件内升级 `cross-spawn` 7.0.6 → 7.1.2、`tar` 7.5.22 → 7.5.24。`tar` 只经 `nitropack` 引入，而 `nitropack` 只用于开发环境的 Nitro Mock（两个应用都关着），12-03 起把它登记为 `@vben/vite-config` 的开发依赖，生产依赖审计不再包含这条链——12-02 曾按路径限定登记 16 条例外，上游次日又发 2 条新告警，于是改为根治；门禁只保留 zod 1 条例外，`check_frontend_audit.py` 例外可限定引入路径的机制保留。本机没有 Docker，安全作业里的 Trivy 镜像扫描无法在本地验证。**执行顺序**：CI 不指定 surefire 的 `runOrder`，用例类的先后随文件系统变化，本地现在用字母序、逆字母序各跑一遍（每次全新库）。换顺序后暴露三处顺序依赖。已修两处，都在 `PlatformTenantScopeMySqlIT`：用例断言全表只有一条 `SCOPE_UPDATE` 审计，而开通科研模块、放开导出权限的用例也写这种审计，CI 的顺序里排在前面——这是本 PR 后端作业此前连续三次失败的原因，改为只断言本次保存新增一条；清理只给 `TENANT_ADMIN`、`FOLLOWUP_DOCTOR` 和模板类型角色补授，A 预置的自定义角色（病区医生 / 随访员 / 科主任）收回后再也拿不回 `followup:task:view`，后面的用例用预置随访员认领任务得 40300，改为按运行前快照把各租户库被清掉的授权补回。第三处在 main 上原本就有、本次未修：`DictParamOverrideIT` 的 `@BeforeEach` / `@AfterEach` 清空两个演示租户的 `cfg_dict` / `cfg_dict_item` 且不恢复（含租户种子里的 `patient_registration_*` 字典），逆字母序下它排在 `TenantBOnboardingMySqlIT` 前面，后者对比 A 与新开通租户的配置时差 3 行而失败；CI 的顺序里它在最后，所以没暴露。合并后另开小修复 |
 | F2 | 完成 | `PlatformTenantModuleMySqlIT` 的科研场景链拆成 `research01`～`research15`，按 `@Order` 执行、在两个演示租户上各跑一遍，共用前置状态；拆分前后的语句逐条比对，除嵌套调用外无丢失。清理仍在原先各层 finally 的位置（场景 12 之后收回导出权限、13 之后清入组数据、14 之后清方案夹具、15 之后清菜单授权），后面的场景看到的状态与原先相同；中途失败没执行到的清理和关闭模块由 `cleanResearchData` 兜底。运行后库内无残留 |
 | F3 | 完成 | 基表加列与 `fu_legacy_*` / `rpt_legacy_*` 视图在随访目录 V148～V151，通知脚本 V152；`rs_*` 表、授权视图和外键在科研目录 V153～V159。`ModuleRegistry.tenantMigrationLocations()` 是全量迁移的目录来源，`TenantSchemaMigrator` 写明规则。全新库路径由应用启动迁移与各集成测试覆盖；已有随访库路径由新增的 `TenantExistingDatabaseUpgradeMySqlIT` 覆盖：临时库先迁到 V147 并写入一条普通随访链路（患者、计划、入组、任务、记录、报告单），再走 `migrateTenant` 升级——历史无失败、版本追平、legacy 视图一行不少且列与基表一致、科研表为空，重跑全量迁移与按模块迁移都通过 |
 | F4 | 完成 | 角色管理的范围类型去掉「研究项目」；保存含该类型的角色返回 40001 并提示去掉，存量值只为展示保留。PLT-PERM-008 已改写为保留给 `rct` |
@@ -74,7 +74,7 @@ PR #272 的 CI：前端通过；后端在「格式、编译与测试」一步失
 - 脱敏字段：没有新增字段策略，研究表单只采集非敏感字段；统计导出文件不含姓名与病案号（场景 12 有断言）。
 - 数据范围声明：7 个 legacy 视图登记进 `ControlledTables`，普通业务的查询经视图受数据范围改写；科研子域的 Mapper 用 `@IgnoreScope` 并写明由应用层校验「项目成员 + 患者范围」，患者查询带 `@DataScope(resource = "patient")`；越范围或非成员一律 40400。
 - 功能开关与菜单：模块 `research` 随发版、按租户开通；菜单经 `MenuManifest` 同步，不在迁移脚本里手写。
-- 前端依赖例外：见 F1。
+- 前端依赖：`nitropack` 改为 `@vben/vite-config` 的开发依赖（只用于开发环境 Nitro Mock，两个应用都关着），生产依赖审计不再包含它引入的 `tar`；例外只有 zod 1 条。
 
 ## 第一批 · 双研究试点
 
