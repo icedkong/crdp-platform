@@ -27,47 +27,17 @@ BLOCKING_SEVERITIES = {"high", "critical"}
 #   锁 zod v3（catalog ^3.25.76，@vee-validate/zod 适配器同代）；升 zod v4 属上游大版本迁移，
 #   随 Vben 升级统一处理。暴露面：前端表单校验库，输入来自本院登录用户的表单页，非公开服务。
 #
-#   tar（high，16 条公告，2026-12-02 评估）：唯一的非开发依赖引入路径是
-#   internal/vite-config > nitropack > @vercel/nft > @mapbox/node-pre-gyp > tar。nitropack 只用于
-#   开发环境的 Nitro Mock（vite-config 里 nitroMock: !isBuild），@vercel/nft 用 node-pre-gyp 定位
-#   原生模块的二进制路径，不调用其中的解压逻辑；tar 不进生产构建，构建过程也不解压外部归档。
-#   这 16 条公告利用的都是解压或解析恶意归档，在本项目的用法里不可达。没有升级的原因：
-#   上游 @mapbox/node-pre-gyp 2.x 把 tar 锁在 ^7.4.0，修复版都在 8.x（要求 Node >= 22，
-#   且是 node-pre-gyp 未经验证的大版本）。已在 ^7 范围内升到 7.5.24（修掉 GHSA-ph3c-p786-j4rp）。
-#   清零条件：@vercel/nft 的依赖链改用 tar >= 8.0.2，或 Vben 升级后 vite-config 不再依赖 nitropack。
-TAR_GHSAS = (
-    "GHSA-25mm-r35j-6hgm",
-    "GHSA-3wwj-8j6r-q339",
-    "GHSA-4pf9-5fpx-xmr6",
-    "GHSA-6wwr-g865-f46r",
-    "GHSA-72fp-85cc-g945",
-    "GHSA-7c32-79xj-j3jp",
-    "GHSA-98v3-7xjr-fg83",
-    "GHSA-ffhw-4r4q-5cwv",
-    "GHSA-gvrf-jx37-rjv5",
-    "GHSA-hqgx-p3r3-2cfg",
-    "GHSA-jmj2-9c5q-vw73",
-    "GHSA-mhqm-9wj8-w7r4",
-    "GHSA-mpg7-vg3p-wc3m",
-    "GHSA-qv2w-fc3h-pm27",
-    "GHSA-rgjp-p5j7-w36x",
-    "GHSA-wpwg-r92p-fjjh",
-)
-TAR_BUILD_PATH = "internal__vite-config>nitropack>"
+#   tar（曾有 18 条 high 公告，2026-12-03 起不再需要例外）：tar 只经
+#   internal/vite-config > nitropack > @vercel/nft > @mapbox/node-pre-gyp 引入，而 nitropack 只用于
+#   开发环境的 Nitro Mock（本仓库两个应用都设了 nitroMock: false）。上游把它列在生产依赖里，
+#   `pnpm audit --prod` 一直在报，上游每发一条新公告 CI 就红一次。现在 nitropack 登记在
+#   @vben/vite-config 的 devDependencies 里，生产依赖审计不再包含这条链；仓库里没有按生产模式
+#   安装前端依赖的地方，开发和构建不受影响。以后若要把它放回生产依赖，须先让上游改用 tar >= 8.0.2。
 ALLOWLIST: dict[str, tuple[str, str]] = {
     "GHSA-mrhx-c7xc-m3w5": (
         "Vben 上游 form-ui 锁 zod v3，升 v4 随上游大版本迁移；上线前清零",
         "",
     ),
-    **{
-        ghsa: (
-            "构建期依赖 nitropack > @vercel/nft > @mapbox/node-pre-gyp 引入，只用于开发环境 "
-            "Nitro Mock，不进生产构建、不解压归档；上游把 tar 锁在 ^7.4.0，修复在 8.x。"
-            "上游改用 tar >= 8.0.2 后删除（评估见文件头注释）",
-            TAR_BUILD_PATH,
-        )
-        for ghsa in TAR_GHSAS
-    },
 }
 
 GHSA_OF_URL = re.compile(r"/(GHSA-[a-z0-9-]+)$")
