@@ -6,8 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -708,6 +711,9 @@ class PlatformTenantModuleMySqlIT {
         List<Object> assignableBefore;
         long scopeLogMaxId;
 
+        /** 开通科研模块前 TENANT_ADMIN 是否已持有「导出研究统计」（9622）的授权；没有的那条是开通时服务端直授的，结束时清掉。 */
+        boolean exportGrantedBefore;
+
         ResearchFlow(String tenant, long tenantId) {
             this.tenant = tenant;
             this.tenantId = tenantId;
@@ -811,6 +817,9 @@ class PlatformTenantModuleMySqlIT {
                             menuTitles(request(HttpMethod.GET, "/api/hospital/menus", admin, null))
                                     .contains("科研项目"));
 
+                    // 开通时服务端把模块的全部医院端菜单直授给 TENANT_ADMIN（OQ-46 ① 的兜底），包括敏感的 9622，
+                    // 不可分配时不生效。记下开通前它有没有这条授权：结束时只清掉本 IT 带来的那条，场景链中断时也一样
+                    f.exportGrantedBefore = adminHoldsExport(f);
                     assertEquals(
                             0,
                             code(
@@ -1915,6 +1924,7 @@ class PlatformTenantModuleMySqlIT {
                                 0, data(request(HttpMethod.GET, search, admin, null)).get("total"));
                     } finally {
                         cleanAccessGrants(f);
+                        cleanExportGrant(f);
                     }
                 });
     }
@@ -1936,6 +1946,7 @@ class PlatformTenantModuleMySqlIT {
                 cleanEnrollmentData(f);
                 cleanProtocolFixture(f);
                 cleanAccessGrants(f);
+                cleanExportGrant(f);
                 // 开通场景：关闭模块，删项目成员与项目
                 post(
                         Map.of("reason", "科研试点结束（示例）"),
@@ -2112,6 +2123,37 @@ class PlatformTenantModuleMySqlIT {
                         + schema
                         + ".sys_role_menu WHERE role_id=? AND menu_id IN (9600,9602,9603,9604,9605)",
                 role);
+    }
+
+    /**
+     * 开通模块时直授给 TENANT_ADMIN 的「导出研究统计」：开通前没有的清掉。场景 12 的放开由 {@link
+     * #restoreResearchExport(ResearchFlow)} 收回（收回时平台自动清掉角色授权）；场景链在场景 12 之前中断时没有人收回， 留在库里会让后面的用例（如
+     * TenantBOnboardingMySqlIT 对比 A 与新开通租户的角色授权）对不上。
+     */
+    private void cleanExportGrant(ResearchFlow f) {
+        if (!f.exportGrantedBefore) {
+            // root 的连接没有默认库，带别名的多表 DELETE 会报 1046，所以用子查询
+            root.update(
+                    "DELETE FROM "
+                            + f.prefix
+                            + "sys_role_menu WHERE menu_id=9622 AND role_id IN"
+                            + " (SELECT id FROM "
+                            + f.prefix
+                            + "sys_role WHERE code='TENANT_ADMIN')");
+        }
+    }
+
+    /** TENANT_ADMIN 是否持有「导出研究统计」（9622）的授权。 */
+    private boolean adminHoldsExport(ResearchFlow f) {
+        return root.queryForObject(
+                        "SELECT COUNT(*) FROM "
+                                + f.prefix
+                                + "sys_role_menu rm JOIN "
+                                + f.prefix
+                                + "sys_role r ON r.id = rm.role_id"
+                                + " WHERE r.code='TENANT_ADMIN' AND rm.menu_id=9622",
+                        Integer.class)
+                > 0;
     }
 
     private static Map<?, ?> firstPageItem(Map<?, ?> response) {
@@ -2553,14 +2595,25 @@ class PlatformTenantModuleMySqlIT {
             long messageB = noticeId(prefix, eventB, user, "ntf_message");
             long logA = noticeId(prefix, eventA, user, "ntf_send_log");
             long logB = noticeId(prefix, eventB, user, "ntf_send_log");
-            var before = request(HttpMethod.GET, inbox + "?pageSize=100", token, null);
-            assertTrue(pageHasId(before, messageA));
-            assertTrue(pageHasId(before, messageB));
+            // 后台的 outbox 调度每 5 秒给本人投递一批站内信（含本场景入组产生的研究任务开启通知）。
+            // 先等它把待投递的处理完再取基线：否则窗口里新到一条，「撤权后总数变少」就不成立（CI 机器慢时遇到过）
+            awaitOutboxDrained(prefix);
+            Map<Long, Map<?, ?>> before = inboxAll(inbox, token);
+            assertTrue(before.containsKey(messageA));
+            assertTrue(before.containsKey(messageB));
+            long beforeTotal = inboxTotal(inbox, token);
+            Set<Long> aTasks =
+                    new HashSet<>(
+                            root.queryForList(
+                                    "SELECT id FROM "
+                                            + prefix
+                                            + "fu_task WHERE research_project_id=?",
+                                    Long.class,
+                                    aProject));
             var beforeLogs =
                     post(Map.of("pageSize", 100, "recipientId", user), logs + "/search", token);
             assertTrue(pageHasId(beforeLogs, logA));
-            var unread = data(request(HttpMethod.GET, inbox + "/unread-count", token, null));
-            long beforeUnread = ((Number) unread.get("unread")).longValue();
+            long beforeUnread = unreadCount(inbox, token);
             String originalRole =
                     root.queryForObject(
                             "SELECT member_role FROM "
@@ -2574,15 +2627,19 @@ class PlatformTenantModuleMySqlIT {
                     aProject,
                     user);
             try {
-                var after = request(HttpMethod.GET, inbox + "?pageSize=100", token, null);
-                assertFalse(pageHasId(after, messageA));
-                assertTrue(pageHasId(after, messageB));
-                assertTrue(
-                        ((Number) data(after).get("total")).longValue()
-                                < ((Number) data(before).get("total")).longValue());
-                var afterUnread =
-                        data(request(HttpMethod.GET, inbox + "/unread-count", token, null));
-                assertTrue(((Number) afterUnread.get("unread")).longValue() < beforeUnread);
+                Map<Long, Map<?, ?>> after = inboxAll(inbox, token);
+                assertFalse(after.containsKey(messageA));
+                assertTrue(after.containsKey(messageB));
+                for (Long id : before.keySet()) {
+                    // 消失的只能是 A 项目任务的站内信：另一项目和普通随访的都还在
+                    if (!after.containsKey(id)) {
+                        assertTrue(
+                                aboutProject(before.get(id), aTasks),
+                                "撤掉 A 的成员后消失的站内信 " + id + " 应属于 A 项目");
+                    }
+                }
+                assertTrue(inboxTotal(inbox, token) < beforeTotal, "撤权后 A 项目任务的站内信不计入分页总数");
+                assertTrue(unreadCount(inbox, token) < beforeUnread, "撤权后 A 项目任务的未读站内信不计入未读数");
                 assertEquals(40400, code(post(Map.of(), inbox + "/" + messageA + "/read", token)));
                 assertEquals(40400, code(request(HttpMethod.GET, tasks + aTask, token, null)));
                 assertEquals(
@@ -2677,6 +2734,72 @@ class PlatformTenantModuleMySqlIT {
                 "SELECT id FROM " + prefix + table + " WHERE dedup_key=?",
                 Long.class,
                 event + ":" + recipient + ":INBOX");
+    }
+
+    /** 本人收件箱的全部站内信（id → 行），按页取完。收件箱按 id 倒序，逐页取不会错位；按键去重，中途新到的不影响。 */
+    private Map<Long, Map<?, ?>> inboxAll(String inbox, String token) {
+        Map<Long, Map<?, ?>> all = new LinkedHashMap<>();
+        for (int pageNo = 1; ; pageNo++) {
+            List<?> items =
+                    pageItems(
+                            request(
+                                    HttpMethod.GET,
+                                    inbox + "?pageSize=100&pageNo=" + pageNo,
+                                    token,
+                                    null));
+            for (Object row : items) {
+                Map<?, ?> item = (Map<?, ?>) row;
+                all.put(Long.parseLong(String.valueOf(item.get("id"))), item);
+            }
+            if (items.size() < 100) {
+                return all;
+            }
+        }
+    }
+
+    private long inboxTotal(String inbox, String token) {
+        return ((Number)
+                        data(request(HttpMethod.GET, inbox + "?pageSize=1", token, null))
+                                .get("total"))
+                .longValue();
+    }
+
+    /** 等后台的 outbox 调度把本租户待投递的事件处理完（调度每 5 秒一轮）。最多等 20 秒；超时不在这里报错，由后面的断言说话。 */
+    private void awaitOutboxDrained(String prefix) {
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(20).toNanos();
+        while (System.nanoTime() < deadline) {
+            Integer pending =
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM "
+                                    + prefix
+                                    + "sys_outbox WHERE status = 'PENDING'",
+                            Integer.class);
+            if (pending != null && pending == 0) {
+                return;
+            }
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private long unreadCount(String inbox, String token) {
+        return ((Number)
+                        data(request(HttpMethod.GET, inbox + "/unread-count", token, null))
+                                .get("unread"))
+                .longValue();
+    }
+
+    /** 站内信是否指向给定项目的任务（研究任务落点 {type: RESEARCH_TASK, id: 任务 id}）。 */
+    private static boolean aboutProject(Map<?, ?> message, Set<Long> tasks) {
+        if (!(message.get("target") instanceof Map<?, ?> target)) {
+            return false;
+        }
+        return "RESEARCH_TASK".equals(String.valueOf(target.get("type")))
+                && tasks.contains(Long.parseLong(String.valueOf(target.get("id"))));
     }
 
     private boolean pageHasId(Map<String, Object> page, long id) {
