@@ -337,7 +337,13 @@ class ReportViewerIT {
                                             + fileIdByFormat.get(format)
                                             + "/preview-url",
                                     admin));
-            assertEquals(format, grant.get("format"), "签发回带真实格式：" + format);
+            String previewFormat =
+                    switch (format) {
+                        case "jpg" -> "png";
+                        case "docx" -> "pdf";
+                        default -> format;
+                    };
+            assertEquals(previewFormat, grant.get("format"), "签发返回水印预览或下载格式：" + format);
             assertEquals(
                     playableByFormat.get(format),
                     grant.get("inlinePlayable"),
@@ -351,25 +357,14 @@ class ReportViewerIT {
                     "短时链接指向公开取流口");
         }
 
-        // 图片取流：inline 回流原字节、不缓存（全屏查看器 <img> 的真实链路）
+        // 水印取流要求签发会话。内容渲染与内嵌水印另由 ServerWatermarkPreviewIT 覆盖。
         Map<?, ?> pngGrant =
                 data(
                         get(
                                 "/api/hospital/files/" + fileIdByFormat.get("png") + "/preview-url",
                                 admin));
         ResponseEntity<byte[]> streamed = rest.getForEntity(str(pngGrant.get("url")), byte[].class);
-        assertEquals(200, streamed.getStatusCode().value());
-        assertEquals(MediaType.parseMediaType("image/png"), streamed.getHeaders().getContentType());
-        assertTrue(
-                streamed.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION).contains("inline"),
-                "预览取流 inline 展示");
-        assertTrue(
-                streamed.getHeaders().getFirst(HttpHeaders.CACHE_CONTROL).contains("no-store"),
-                "预览不缓存");
-        assertTrue(
-                streamed.getBody() != null
-                        && streamed.getBody().length == bytesByFormat.get("png").length,
-                "取流字节与上传一致");
+        assertEquals(401, streamed.getStatusCode().value());
 
         runInTenant(
                 "demoa",

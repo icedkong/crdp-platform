@@ -242,6 +242,34 @@ class ImportCommitServiceTest {
 
     // ---------------------------------------------------------------- 门控
 
+    /** 争活动槽时被判死锁回滚，对调用方与重复键一样是「已被占用」的 40901，作业状态不变。 */
+    @Test
+    void confirmReportsBusyWhenConcurrentClaimDeadlocks() {
+        long jobId = newJob("PRECHECKED");
+        staging.deadlockOnClaim = true;
+        ApiException error =
+                assertThrows(
+                        ApiException.class,
+                        () -> service.confirm(jobId, new ConfirmOptions("UPDATE", null)));
+        assertEquals(40901, error.code());
+        assertEquals("PRECHECKED", staging.findJob(jobId).status());
+    }
+
+    @Test
+    void retryReportsBusyWhenConcurrentClaimDeadlocks() {
+        long jobId = newJob("PARTIAL_FAILED");
+        staging.deadlockOnClaim = true;
+        ApiException error = assertThrows(ApiException.class, () -> service.retryFailed(jobId));
+        assertEquals(40901, error.code());
+        assertEquals("PARTIAL_FAILED", staging.findJob(jobId).status());
+    }
+
+    private static org.springframework.dao.DeadlockLoserDataAccessException deadlock() {
+        return new org.springframework.dao.DeadlockLoserDataAccessException(
+                "Deadlock found when trying to get lock; try restarting transaction",
+                new java.sql.SQLException("Deadlock found when trying to get lock"));
+    }
+
     @Test
     void confirmRejectsJobNotPrechecked() {
         long jobId = newJob("UPLOADED");
@@ -909,6 +937,10 @@ class ImportCommitServiceTest {
         private final Map<Long, MutableJob> jobs = new LinkedHashMap<>();
         private final List<StagedRow> rows = new ArrayList<>();
         private long errorIssues;
+
+        /** 置真后，两个「争活动槽」的语句模拟 InnoDB 判定死锁回滚。 */
+        private boolean deadlockOnClaim;
+
         private long sequence = 100;
 
         private static final class MutableJob {
@@ -977,6 +1009,18 @@ class ImportCommitServiceTest {
 
         @Override
         public int casStatus(long id, String from, String to) {
+            if (deadlockOnClaim && ImportStagingMapper.ACTIVE_STATUSES.contains(to)) {
+                throw deadlock();
+            }
+            if (ImportStagingMapper.ACTIVE_STATUSES.contains(to)
+                    && jobs.values().stream()
+                            .anyMatch(
+                                    j ->
+                                            j.id != id
+                                                    && ImportStagingMapper.ACTIVE_STATUSES.contains(
+                                                            j.status))) {
+                throw new org.springframework.dao.DuplicateKeyException("uk_imp_job_active_slot");
+            }
             MutableJob job = jobs.get(id);
             if (job == null || !from.equals(job.status)) {
                 return 0;
@@ -1077,9 +1121,22 @@ class ImportCommitServiceTest {
 
         @Override
         public int saveCommitOptions(long id, String optionsJson, String scopeJson) {
+            if (staging.deadlockOnClaim) {
+                throw deadlock();
+            }
             FakeStagingMapper.MutableJob job = staging.jobs.get(id);
+            if (!"PRECHECKED".equals(job.status)) return 0;
+            if (staging.jobs.values().stream()
+                    .anyMatch(
+                            j ->
+                                    j.id != id
+                                            && ImportStagingMapper.ACTIVE_STATUSES.contains(
+                                                    j.status))) {
+                throw new org.springframework.dao.DuplicateKeyException("uk_imp_job_active_slot");
+            }
             job.optionsJson = optionsJson;
             job.scopeJson = scopeJson;
+            job.status = "IMPORTING";
             return 1;
         }
 

@@ -424,6 +424,21 @@ public class MenuManifest {
                             "followup:patient:lock",
                             null,
                             45),
+                    // OQR-04 / A-PAT-005、C-PAT-011：患者档案下的「更正敏感身份信息」按钮（敏感权限，
+                    // 默认不进可分配范围、不向角色补授；平台库 V113 同构）
+                    new MenuManifestItem(
+                            "followup",
+                            "HOSPITAL",
+                            "BUTTON",
+                            "followup:patient:correct",
+                            "FollowupPatient",
+                            "更正敏感身份信息",
+                            null,
+                            null,
+                            null,
+                            "followup:patient:correct",
+                            null,
+                            45),
                     // E13-T02 / A-PAT-003、A-PAT-005：基线分节编辑隐藏路由（患者档案下，pages.md
                     // §4.3 新标签页整页；平台库 V48 同构；perm_code 为 NULL——followup:patient:view
                     // 已由患者档案菜单持有，页面内保存 / 暂存按 followup:patient:edit 按钮）
