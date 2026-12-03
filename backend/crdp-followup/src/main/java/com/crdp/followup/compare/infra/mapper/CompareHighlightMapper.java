@@ -9,12 +9,12 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 /**
- * 对比标红结果持久化与重算的读写侧（E17-T04 / A-FU-027；fu_record.highlight，followup V69）。
+ * 对比标红结果持久化与重算的读写侧（E17-T04 / A-FU-027；fu_legacy_record.highlight，followup V69）。
  *
  * <p>重算遍历的是「配置派生数据」而不是向用户输出患者行：记录提交与报告单映射写入入口已对患者做过 数据范围校验（40400），规则变更入口按 {@code
- * followup:abnormal:config} 鉴权（E17-T01），因此本 Mapper 的 fu_record 语句按 {@code @IgnoreScope} 放行并在此写明原因
- * （AGENTS §5.2「调度入口用 @IgnoreScope 并写明原因」）；写入只碰派生列 highlight，不触碰业务列与 updated_by / updated_at
- * （系统重算不是用户编辑）。
+ * followup:abnormal:config} 鉴权（E17-T01），因此本 Mapper 的 fu_legacy_record 语句按 {@code @IgnoreScope}
+ * 放行并在此写明原因 （AGENTS §5.2「调度入口用 @IgnoreScope 并写明原因」）；写入只碰派生列 highlight，不触碰业务列与 updated_by /
+ * updated_at （系统重算不是用户编辑）。
  *
  * <p>与 {@link CompareSourceMapper} 的分工：那边服务记录详情的 {@code previous}（单记录、用户范围口径）， 这边服务批量重算（整患者 /
  * 整表单）；候选与链定序复用应用层同一份逻辑（{@code CompareSourceService.previousOf}）。
@@ -43,7 +43,7 @@ public interface CompareHighlightMapper {
             SELECT id, patient_id AS patientId, source, visit_date AS visitDate,
                    task_id AS taskId, implant_id AS implantId,
                    template_version AS templateVersion, data
-            FROM fu_record
+            FROM fu_legacy_record
             WHERE patient_id = #{patientId} AND form_code = #{formCode} AND status = 'SUBMITTED'
               AND deleted = 0
             ORDER BY visit_date, id
@@ -59,7 +59,7 @@ public interface CompareHighlightMapper {
     @Select(
             """
             SELECT DISTINCT patient_id
-            FROM fu_record
+            FROM fu_legacy_record
             WHERE form_code = #{formCode} AND status = 'SUBMITTED' AND deleted = 0
               AND patient_id > #{afterPatient}
             ORDER BY patient_id
@@ -77,7 +77,7 @@ public interface CompareHighlightMapper {
             """
             <script>
             SELECT t.id AS taskId, t.plan_date AS planDate
-            FROM fu_task t
+            FROM fu_legacy_task t
             WHERE t.id IN
             <foreach collection="taskIds" item="item" open="(" separator="," close=")">#{item}</foreach>
             </script>
@@ -90,9 +90,9 @@ public interface CompareHighlightMapper {
      */
     @com.crdp.framework.datascope.IgnoreScope(
             reason =
-                    "对比标重重算（E17-T04）只写派生列 highlight（fu_record.highlight）：不触碰业务列、"
+                    "对比标重重算（E17-T04）只写派生列 highlight（fu_legacy_record.highlight）：不触碰业务列、"
                             + "version 与 updated_by / updated_at，无患者数据经此输出")
-    @Update("UPDATE fu_record SET highlight = #{highlight} WHERE id = #{id}")
+    @Update("UPDATE fu_legacy_record SET highlight = #{highlight} WHERE id = #{id}")
     int updateHighlight(@Param("id") long id, @Param("highlight") String highlight);
 
     /**
@@ -103,6 +103,6 @@ public interface CompareHighlightMapper {
             reason =
                     "记录详情读取持久化标红命中（E21-T32）：调用方已经 record（@DataScope）确认记录可见，"
                             + "只读派生列 highlight 不吐患者数据")
-    @Select("SELECT highlight FROM fu_record WHERE id = #{id} AND deleted = 0")
+    @Select("SELECT highlight FROM fu_legacy_record WHERE id = #{id} AND deleted = 0")
     String findHighlightOf(@Param("id") long id);
 }

@@ -91,6 +91,6 @@ public interface PatientCorrectionMapper {
     @com.crdp.framework.datascope.IgnoreScope(
             reason = "登记纠错已校验患者范围；仅计数该患者使用指定起算字段的在组计划，禁止清空正在使用的基准，不输出业务数据")
     @Select(
-            "SELECT COUNT(*) FROM fu_enrollment e JOIN fu_plan p ON p.id=e.plan_id WHERE e.patient_id=#{id} AND e.status IN ('ACTIVE','PAUSED') AND p.start_date_field=#{field}")
+            "SELECT COUNT(*) FROM fu_legacy_enrollment e JOIN fu_plan p ON p.id=e.plan_id WHERE e.patient_id=#{id} AND e.status IN ('ACTIVE','PAUSED') AND p.start_date_field=#{field}")
     long countDateUsers(@Param("id") long id, @Param("field") String field);
 }

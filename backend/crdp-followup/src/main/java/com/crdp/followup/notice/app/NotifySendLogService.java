@@ -8,6 +8,7 @@ import com.crdp.followup.notice.infra.mapper.NotifySendLogMapper;
 import com.crdp.followup.notice.infra.mapper.NotifySendLogRow;
 import com.crdp.framework.audit.AuditEntry;
 import com.crdp.framework.audit.AuditLogger;
+import com.crdp.framework.security.CurrentSession;
 import com.crdp.framework.web.ApiException;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.LocalDate;
@@ -96,6 +97,8 @@ public class NotifySendLogService {
         List<SendLogItem> items = new ArrayList<>();
         for (NotifySendLogItemRow row :
                 sendLog.search(
+                        CurrentSession.requireHospital().userId(),
+                        ResearchNoticeService.openInSession(),
                         eventType,
                         channel,
                         sendStatus,
@@ -108,6 +111,8 @@ public class NotifySendLogService {
         }
         long total =
                 sendLog.count(
+                        CurrentSession.requireHospital().userId(),
+                        ResearchNoticeService.openInSession(),
                         eventType,
                         channel,
                         sendStatus,
@@ -127,7 +132,9 @@ public class NotifySendLogService {
     /** 失败重试：FAILED → QUEUED（幂等——并发下他人已重试则不再更新，返回现行值）。 不存在 40400；非 FAILED 40001。 */
     @Transactional
     public RetryResult retry(long id) {
-        NotifySendLogRow row = sendLog.find(id);
+        long actor = CurrentSession.requireHospital().userId();
+        boolean research = ResearchNoticeService.openInSession();
+        NotifySendLogRow row = sendLog.find(id, actor, research);
         if (row == null) {
             throw new ApiException(404, 40400, "发送记录不存在");
         }
@@ -136,7 +143,7 @@ public class NotifySendLogService {
         }
         String detail =
                 "手动重试，重新排队等待汇总发送（原失败原因：" + (row.detail() == null ? "未记录" : row.detail()) + "）";
-        boolean requeued = sendLog.requeue(id, detail) > 0;
+        boolean requeued = sendLog.requeue(id, detail, actor, research) > 0;
         if (requeued) {
             audit.append(
                     AuditEntry.operation("notify", "NOTICE_SEND_RETRY")
@@ -151,7 +158,8 @@ public class NotifySendLogService {
                                             + "\"}")
                             .build());
         }
-        NotifySendLogRow latest = sendLog.find(id);
+        NotifySendLogRow latest = sendLog.find(id, actor, research);
+        if (latest == null) throw new ApiException(404, 40400, "发送记录不存在");
         return new RetryResult(
                 toItem(
                         new NotifySendLogItemRow(

@@ -9,8 +9,10 @@ export type RoleType = 'BUILT_IN' | 'CUSTOM' | 'TEMPLATE';
 export type RoleStatus = 'DISABLED' | 'ENABLED';
 
 /**
- * 数据范围类型（七种平台口径，生效计算在 E07-T02；另加研究项目扩展类型，E07-T03 / PLT-PERM-008——
- * 成员项目经后端扩展点取数，空实现下不放宽任何数据，勾选项随 E07-T06 配置页放开）。
+ * 数据范围类型（七种平台口径，生效计算在 E07-T02）。
+ *
+ * `RESEARCH_PROJECT` 已停止提供勾选（2026-12-02，ADR 0010）：科研数据按「项目成员 ∩ 院内患者范围」判定，
+ * 不走角色的范围类型；扩展点留给 rct 模块。保留在联合类型里只为显示历史角色上残留的值，保存时后端不再接受。
  */
 export type RoleScopeType =
   | 'ALL'
@@ -119,13 +121,13 @@ export function tenantRoleTypeHint(type: RoleType): string {
   return '自定义角色可编辑、复制、停用';
 }
 
-/** 数据范围类型文案（平台口径七种 PLT-PERM-007 + 研究项目扩展类型 PLT-PERM-008）。 */
+/** 数据范围类型文案（平台口径七种 PLT-PERM-007；RESEARCH_PROJECT 只用于显示历史残留值）。 */
 export function tenantRoleScopeTypeText(type: RoleScopeType): string {
   const texts: Record<RoleScopeType, string> = {
     ALL: '全院（全部病区）',
     CUSTOM_DEPT: '自定义科室',
     DEPT: '本科室',
-    RESEARCH_PROJECT: '研究项目（本人为成员）',
+    RESEARCH_PROJECT: '研究项目（已停用）',
     RESPONSIBLE_DEPT: '本人负责科室',
     RESPONSIBLE_PATIENT: '仅本人负责的患者',
     SELF: '仅本人',
@@ -134,7 +136,7 @@ export function tenantRoleScopeTypeText(type: RoleScopeType): string {
   return texts[type];
 }
 
-/** 数据范围选项（勾选态用；CUSTOM_DEPT 需要再勾科室）。 */
+/** 数据范围选项（勾选态用；CUSTOM_DEPT 需要再勾科室）。只含平台口径七种，见 RoleScopeType 的说明。 */
 export const TENANT_ROLE_SCOPE_OPTIONS: Array<{
   requiresDeptIds: boolean;
   type: RoleScopeType;
@@ -146,8 +148,6 @@ export const TENANT_ROLE_SCOPE_OPTIONS: Array<{
   { type: 'DEPT', requiresDeptIds: false },
   { type: 'SELF', requiresDeptIds: false },
   { type: 'CUSTOM_DEPT', requiresDeptIds: true },
-  // 研究项目扩展类型（E07-T03 / PLT-PERM-008）：成员项目经扩展点取数，空实现下不放宽任何数据
-  { type: 'RESEARCH_PROJECT', requiresDeptIds: false },
 ];
 
 /**

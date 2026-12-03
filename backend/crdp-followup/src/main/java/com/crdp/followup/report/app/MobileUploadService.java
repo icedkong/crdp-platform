@@ -57,6 +57,9 @@ public class MobileUploadService {
     private final AuditLogger audit;
     private final StringRedisTemplate redis;
 
+    private final ResearchReportService researchReports;
+    private final com.crdp.framework.crypto.DigestService digest;
+
     public MobileUploadService(
             MobileUploadTokenStore tokens,
             MobileUploadProperties properties,
@@ -68,7 +71,12 @@ public class MobileUploadService {
             FilePolicyService filePolicy,
             CryptoService crypto,
             AuditLogger audit,
-            StringRedisTemplate redis) {
+            StringRedisTemplate redis,
+            ResearchReportService researchReports,
+            com.crdp.framework.crypto.DigestService digest) {
+        this.researchReports = researchReports;
+        this.digest = digest;
+
         this.tokens = tokens;
         this.properties = properties;
         this.mapper = mapper;
@@ -111,11 +119,42 @@ public class MobileUploadService {
             List<LocationOptionView> locationOptions,
             String presetKey,
             boolean requireLogin,
-            long expiresAtEpochSecond) {}
+            long expiresAtEpochSecond,
+            boolean fixedLocation) {}
 
     /** 提交命令（fileIds 取令牌内手机已上传清单，不由手机端回传——防拼接他人文件）。 */
     public record SubmitCommand(
             String typeCode, String nameId, LocalDate reportDate, List<LocationInput> locations) {}
+
+    public IssueView issueResearch(long patient, long enrollment, long record) {
+        var issuer = CurrentSession.requireHospital();
+        var target = researchReports.target(patient, enrollment, record, true);
+        var location =
+                new LocationInput(
+                        ReportService.LINK_FOLLOWUP_RECORD,
+                        record,
+                        null,
+                        null,
+                        target.formVersion());
+        var issued =
+                tokens.issue(
+                        issuer.token(),
+                        issuer.tenantId(),
+                        issuer.tenantCode(),
+                        patient,
+                        location,
+                        target);
+        audit.append(
+                AuditEntry.operation("research", "RESEARCH_UPLOAD_TOKEN_ISSUE")
+                        .objectType("FU_RECORD")
+                        .objectId(String.valueOf(record))
+                        .description("签发绑定研究随访记录的手机上传令牌")
+                        .build());
+        return new IssueView(
+                issued.token(),
+                properties.getMobileBaseUrl() + "/#/u/" + issued.token(),
+                issued.expiresAtEpochSecond());
+    }
 
     /** 电脑端轮询状态（PENDING / SUBMITTED / EXPIRED）。 */
     public record StatusView(String status, String reportId, long expiresAtEpochSecond) {}
@@ -158,10 +197,14 @@ public class MobileUploadService {
 
     /** 电脑端轮询（打开二维码弹窗期间每几秒一次）：手机提交后带回 reportId，过期报 EXPIRED。 */
     public StatusView status(String token) {
-        CurrentSession.requireHospital();
+        SessionPrincipal actor = CurrentSession.requireHospital();
         Payload payload = tokens.find(token);
         if (payload == null) {
             return new StatusView("EXPIRED", null, 0);
+        }
+        if (payload.research() != null) {
+            if (!java.util.Objects.equals(actor.token(), payload.issuerToken())) throw expired();
+            checkResearch(payload, false);
         }
         return new StatusView(
                 payload.status(), payload.reportId(), now() + tokens.remainingSeconds(token));
@@ -172,6 +215,7 @@ public class MobileUploadService {
     /** H5 引导信息（无患者数据；令牌不存在 / 已用统一 40101）。 */
     public ContextView context(String token) {
         Payload payload = requireToken(token);
+        if (payload.research() != null) requirePending(token);
         boolean requireLogin = loginRequired();
         return new ContextView(
                 payload.tenantCode(),
@@ -190,12 +234,26 @@ public class MobileUploadService {
             // 签发后患者被删除 / 数据范围变化：按二维码过期口径提示重新生成
             throw expired();
         }
-        List<LocationNodeView> tree = reports.reportLocations(payload.patientId());
-        List<LocationOptionView> options = flatten(tree);
+        List<LocationOptionView> options =
+                payload.research() == null
+                        ? flatten(reports.reportLocations(payload.patientId()))
+                        : List.of(
+                                new LocationOptionView(
+                                        "research-record",
+                                        "本次研究随访记录",
+                                        new LocationValueView(
+                                                ReportService.LINK_FOLLOWUP_RECORD,
+                                                String.valueOf(payload.research().recordId()),
+                                                null,
+                                                null,
+                                                payload.research().formVersion())));
+
         String presetKey =
-                payload.presetLocation() == null
-                        ? null
-                        : optionKeyOf(options, payload.presetLocation());
+                payload.research() != null
+                        ? "research-record"
+                        : payload.presetLocation() == null
+                                ? null
+                                : optionKeyOf(options, payload.presetLocation());
         List<TypeInfoView> types = new ArrayList<>();
         for (ReportConfigService.CatalogTypeView type : catalog.catalogTypes()) {
             List<NameView> names = new ArrayList<>();
@@ -213,7 +271,8 @@ public class MobileUploadService {
                 options,
                 presetKey,
                 loginRequired(),
-                now() + tokens.remainingSeconds(token));
+                now() + tokens.remainingSeconds(token),
+                payload.research() != null);
     }
 
     /** 手机端上传一张图片（前端已压缩、去 EXIF；后端格式白名单与真实类型校验同电脑端）。 */
@@ -223,7 +282,15 @@ public class MobileUploadService {
         if (payload.fileIds().size() >= cap) {
             throw bad("附件数量超过上限（每份报告单最多 " + cap + " 个）");
         }
-        FileUploadService.FileUploadView view = uploads.upload(filename, body);
+        FileUploadService.FileUploadView view =
+                payload.research() == null
+                        ? uploads.upload(filename, body)
+                        : researchReports.upload(
+                                payload.patientId(),
+                                payload.research().enrollmentId(),
+                                payload.research().recordId(),
+                                filename,
+                                body);
         tokens.appendFile(token, payload, view.fileId());
         log.info(
                 "手机端上传图片（E16-T10）：tokenFileCount={} fileId={} patientId={}",
@@ -242,21 +309,29 @@ public class MobileUploadService {
         if (payload.fileIds().isEmpty()) {
             throw bad("请至少上传一张照片");
         }
+        var request =
+                new ReportService.CreateRequest(
+                        command.typeCode(),
+                        command.nameId(),
+                        command.reportDate(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        command.locations(),
+                        payload.fileIds(),
+                        null,
+                        null);
+        var target = payload.research();
         CreatedView view =
-                reports.create(
-                        payload.patientId(),
-                        new ReportService.CreateRequest(
-                                command.typeCode(),
-                                command.nameId(),
-                                command.reportDate(),
-                                null,
-                                null,
-                                null,
-                                null,
-                                command.locations(),
-                                payload.fileIds(),
-                                null,
-                                null));
+                target == null
+                        ? reports.create(payload.patientId(), request)
+                        : researchReports.create(
+                                payload.patientId(),
+                                target.enrollmentId(),
+                                target.recordId(),
+                                request,
+                                digest.hashHex(token));
         tokens.markSubmitted(token, payload, view.id());
         audit.append(
                 AuditEntry.operation("followup", "RPT_MOBILE_SUBMIT")
@@ -321,7 +396,22 @@ public class MobileUploadService {
                 || principal.tenantId() != payload.tenantId()) {
             throw expired();
         }
+        if (payload.research() != null) checkResearch(payload, true);
         return payload;
+    }
+
+    private void checkResearch(Payload payload, boolean write) {
+        var principal = CurrentSession.requireHospital();
+        if (!principal.openedModules().contains("research")
+                || !principal.permissionCodes().contains("research:report:upload")) throw expired();
+        var target = payload.research();
+        try {
+            researchReports.target(
+                    payload.patientId(), target.enrollmentId(), target.recordId(), write);
+        } catch (ApiException denied) {
+            if (denied.code() == 40400 || denied.code() == 40901) throw expired();
+            throw denied;
+        }
     }
 
     private boolean loginRequired() {

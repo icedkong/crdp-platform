@@ -7,6 +7,7 @@ import com.crdp.followup.notice.infra.mapper.NotifyRecipientMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.LongPredicate;
 import org.springframework.stereotype.Component;
 
 /**
@@ -44,13 +45,24 @@ public class NotifyRecipientResolver {
     /** 按规则选项与事件负载解析接收人；无合适接收人返回空清单（调用方记日志跳过，不算失败）。 */
     public Resolution resolve(
             NotifyEventType type, List<RecipientOption> options, NotifyEventPayload payload) {
+        return resolve(type, options, payload, actor -> true);
+    }
+
+    public Resolution resolve(
+            NotifyEventType type,
+            List<RecipientOption> options,
+            NotifyEventPayload payload,
+            LongPredicate allowed) {
         if (payload.recipientIds() != null && !payload.recipientIds().isEmpty()) {
-            return explicitRecipients(payload.recipientIds());
+            return explicitRecipients(
+                    payload.recipientIds().stream().filter(allowed::test).toList());
         }
         LinkedHashSet<Long> resolved = new LinkedHashSet<>();
         boolean ownerAccepted = false;
         if (options.contains(RecipientOption.OWNER) && payload.ownerId() != null) {
-            ownerAccepted = ownerPassesReview(payload.ownerId(), payload.wardId());
+            ownerAccepted =
+                    ownerPassesReview(payload.ownerId(), payload.wardId())
+                            && allowed.test(payload.ownerId());
             if (ownerAccepted) {
                 resolved.add(payload.ownerId());
             }
@@ -59,11 +71,11 @@ public class NotifyRecipientResolver {
                 && options.contains(RecipientOption.WARD_STAFF)
                 && payload.wardId() != null) {
             List<Long> staff = mapper.listEnabledWardStaff(payload.wardId());
-            resolved.addAll(staff);
+            staff.stream().filter(allowed::test).forEach(resolved::add);
         }
         if (options.contains(RecipientOption.CC_WARD_LEADER) && payload.wardId() != null) {
             Long leader = mapper.findWardDefaultOwner(payload.wardId());
-            if (leader != null && mapper.countEnabledUser(leader) > 0) {
+            if (leader != null && mapper.countEnabledUser(leader) > 0 && allowed.test(leader)) {
                 resolved.add(leader);
             }
         }

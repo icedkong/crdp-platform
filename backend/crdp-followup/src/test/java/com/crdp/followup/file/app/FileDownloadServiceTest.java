@@ -96,7 +96,8 @@ class FileDownloadServiceTest {
                         properties,
                         redis,
                         (FilePreviewService.ContactAudioScopePort) fileId -> false,
-                        (ReportFileScopePort) fileId -> null);
+                        (ReportFileScopePort) fileId -> null,
+                        mock(PreviewAccessService.class));
         lenient().when(redis.opsForValue()).thenReturn(valueOps);
     }
 
@@ -198,7 +199,8 @@ class FileDownloadServiceTest {
                         loose,
                         redis,
                         (FilePreviewService.ContactAudioScopePort) fileId -> false,
-                        (ReportFileScopePort) fileId -> null);
+                        (ReportFileScopePort) fileId -> null,
+                        mock(PreviewAccessService.class));
         stubRow(row("t/demoa/files/202611/x.pdf", "pdf", "application/pdf", "PENDING"));
 
         FileDownloadService.DownloadGrant grant = capped.downloadUrl(FILE_ID);
@@ -337,7 +339,8 @@ class FileDownloadServiceTest {
                         (ReportFileScopePort)
                                 fileId ->
                                         new ReportFileScopePort.ReportFileView(
-                                                900L, "ECHO", "心脏超声", "经胸超声心动图（示例）"));
+                                                900L, "ECHO", "心脏超声", "经胸超声心动图（示例）"),
+                        mock(PreviewAccessService.class));
 
         withReport.downloadUrl(FILE_ID);
 
@@ -369,7 +372,8 @@ class FileDownloadServiceTest {
                         (ReportFileScopePort)
                                 fileId -> {
                                     throw new ApiException(404, 40400, "文件不存在或无权访问");
-                                });
+                                },
+                        mock(PreviewAccessService.class));
 
         ApiException error =
                 assertThrows(ApiException.class, () -> withReport.downloadUrl(FILE_ID));

@@ -14,7 +14,7 @@ import org.apache.ibatis.annotations.Select;
  * <p>「一个口径一个查询」（stats.md §1）：看板各列计数与任务列表检索（{@link FollowupTaskQueryMapper}）共用同一条件树——scope（MINE 我的 /
  * WARD 本病区 / ALL 全部，A-DASH-004）、病区（页面级 wardId，A-DASH-005）、负责人（assigneeId ↔ 列表 doctorId，
  * 同一「任务负责人或患者责任医生」口径）逐条件一致； 已完成列另加完成时间窗口（A 本月 / C 本周，C-DASH-003），任务表「今日任务」加窗口包含当日 （A 规格 §9
- * 任务表页签口径）。 数据范围由语句上的 {@code @DataScope(resource = "patient")} 出行（fu_task 在
+ * 任务表页签口径）。 数据范围由语句上的 {@code @DataScope(resource = "patient")} 出行（fu_legacy_task 在
  * ControlledTables，越范围患者的任务直接不可见；范围为空追加 {@code AND (1 = 0)}，返回全 0 / 空列表，不报错）。
  *
  * <p>行结构与任务列表共用 {@link FollowupTaskQueryMapper.TaskRowRaw}（姓名 / 病案号为密文，应用层解密后脱敏输出，AGENTS §5.3）。
@@ -59,7 +59,7 @@ public interface DashboardTaskMapper {
             """
             <script>
             SELECT COUNT(*)
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             WHERE 1 = 1
             <if test="c.scope == 'MINE'">
@@ -104,12 +104,12 @@ public interface DashboardTaskMapper {
                    t.status, t.complete_kind AS completeKind, t.create_type AS createType,
                    t.record_id AS recordId, t.assignee_id AS assigneeId,
                    u.display_name AS assigneeName, COALESCE(e.doctor_next_date, e.next_plan_date) AS nextPlanDate
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN ward w ON w.id = pt.ward_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             LEFT JOIN sys_user u ON u.id = t.assignee_id
-            LEFT JOIN fu_enrollment e ON e.id = t.enrollment_id
+            LEFT JOIN fu_legacy_enrollment e ON e.id = t.enrollment_id
             WHERE 1 = 1
             <if test="c.scope == 'MINE'">
               AND (t.assignee_id = #{c.userId} OR pt.responsible_user_id = #{c.userId})
@@ -160,7 +160,7 @@ public interface DashboardTaskMapper {
               SUM(CASE WHEN (t.assignee_id = #{c.userId} OR pt.responsible_user_id = #{c.userId})
                         AND t.status IN ('PENDING', 'IN_PROGRESS', 'OVERDUE', 'LOST_CANDIDATE', 'SKIPPED_SUSPENDED')
                    THEN 1 ELSE 0 END) AS mine
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             WHERE 1 = 1
             <if test="c.wardId != null">AND pt.ward_id = #{c.wardId}</if>
@@ -186,12 +186,12 @@ public interface DashboardTaskMapper {
                    t.status, t.complete_kind AS completeKind, t.create_type AS createType,
                    t.record_id AS recordId, t.assignee_id AS assigneeId,
                    u.display_name AS assigneeName, COALESCE(e.doctor_next_date, e.next_plan_date) AS nextPlanDate
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN ward w ON w.id = pt.ward_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             LEFT JOIN sys_user u ON u.id = t.assignee_id
-            LEFT JOIN fu_enrollment e ON e.id = t.enrollment_id
+            LEFT JOIN fu_legacy_enrollment e ON e.id = t.enrollment_id
             WHERE 1 = 1
             <if test="c.wardId != null">AND pt.ward_id = #{c.wardId}</if>
             <choose>

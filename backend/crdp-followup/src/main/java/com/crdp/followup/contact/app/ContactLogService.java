@@ -561,7 +561,9 @@ public class ContactLogService {
         int sortNo = 0;
         for (Long fileId : audioFileIds) {
             SysFileRow file = files.find(fileId);
-            if (file == null || "DELETED".equals(file.getStatus())) {
+            if (file == null
+                    || file.getResearchEnrollmentId() != null
+                    || "DELETED".equals(file.getStatus())) {
                 throw new ApiException(404, 40400, "录音文件不存在或已删除");
             }
             FileFormat format = FileFormat.ofExtension(file.getFormatCode()).orElse(null);

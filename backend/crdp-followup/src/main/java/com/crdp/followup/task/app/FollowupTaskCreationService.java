@@ -573,10 +573,14 @@ public class FollowupTaskCreationService {
         }
     }
 
+    /** 调用方已校验患者范围与所选计划；入组快照和后续排期使用相同起算规则。 */
+    public LocalDate enrollmentStartDate(long planId, long patientId) {
+        return taskMapper.resolveStartDate(planId, patientId);
+    }
+
     /** 起算日期快照为空：按计划起算字段解析并回填（只补空值；解析不到返回 null 跳过该入组）。 */
     private LocalDate resolveAndBackfillStartDate(FollowupTaskMapper.EnrollmentRow enrollment) {
-        LocalDate resolved =
-                taskMapper.resolveStartDate(enrollment.planId(), enrollment.patientId());
+        LocalDate resolved = enrollmentStartDate(enrollment.planId(), enrollment.patientId());
         if (resolved != null) {
             taskMapper.backfillStartDate(enrollment.id(), resolved);
         }
@@ -584,8 +588,7 @@ public class FollowupTaskCreationService {
     }
 
     /** A-FU-009 回落链：责任医生 → 病区默认负责人（OQ-60）→ NULL（病区待认领池）。 */
-    private static Long resolveAssignee(
-            String ownerType, FollowupTaskMapper.PatientOwnerRow owner) {
+    public static Long resolveAssignee(String ownerType, FollowupTaskMapper.PatientOwnerRow owner) {
         if (owner == null) {
             return null;
         }

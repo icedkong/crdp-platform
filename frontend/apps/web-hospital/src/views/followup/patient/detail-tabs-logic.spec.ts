@@ -40,6 +40,7 @@ describe('patient detail tabs (G3)', () => {
       followup: '随访记录',
       logs: '操作日志',
       reports: '报告单',
+      research: '参与研究',
       trend: '参数趋势',
     });
   });

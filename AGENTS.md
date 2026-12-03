@@ -15,12 +15,13 @@
 
 1. 本文件。
 2. `docs/README.md` — 文档索引与编号规则。
-3. `docs/tasks/tasks.md` — 里程碑、执行说明；`docs/tasks/tasks.csv` — 全部 277 个任务（编号、依赖、关联需求、验收）。
+3. `docs/tasks/tasks.md` — 里程碑、执行说明；`docs/tasks/tasks.csv` — 全部 277 个任务（编号、依赖、关联需求、验收）。科研改造的 RS-* 任务在 `docs/tasks/research-development-plan.md`。
 4. 当前任务“关联需求”在 `docs/requirements/` 中的条目：
    - `tech-plan.md` 整体技术方案 V0.2（架构、数据模型、非功能 NFR-*）
    - `platform-spec.md` 平台底座需求 V0.3（PLT-*）
    - `hospital-a-spec.md` 医院 A 需求 V0.3（A-*；第 14 章为医院 B 差异）
    - `hospital-c-spec.md` 医院 C 需求 V0.1（C-*）
+   - 科研模块：`research-saas.md`（RS-REQ-*）、`research-pilot.md`；任务与进度在 `docs/tasks/research-development-plan.md`，交付方式见 ADR 0010、数据归属见 ADR 0009
 5. 前端任务：`docs/design/design-system.md` → `components.md` → `pages.md` 对应小节；令牌在 `docs/design/tokens.ts`。**界面必须严格按设计文档实现**，不要自由发挥。
 6. 接口：`docs/api/README.md`（通用约定、错误码）→ 对应模块文件。
 7. `docs/open-questions.md` — 没定论的事项及暂行做法（OQ-xx）。
@@ -34,12 +35,13 @@
 backend/                     Maven 多模块，JDK 21，Spring Boot 3，MyBatis（infra/mapper）
   crdp-server/               唯一可部署包；Flyway 脚本在 src/main/resources/db/
     db/platform/             平台库 crdp_platform（seed/ 为种子）
-    db/tenant/base|followup/ 租户库 t_{租户编码}（seed/ 为种子）
+    db/tenant/base|followup|research/  租户库 t_{租户编码}（seed/ 为种子）；目录按模块划分，规则见第 5 节第 6 条
   crdp-framework/            租户路由、认证、权限切面、数据范围、字段策略、审计、加密、存储、通知、outbox、作业等接口
   crdp-platform/             平台库：租户、模块、功能开关、菜单、平台账号
   crdp-system/               租户库：用户、角色、组织、数据范围、字典、参数
   crdp-form/                 表单引擎（模板、校验、规则）
-  crdp-followup/             随访业务：patient implant plan task compare contact report notice stats dashboard importer ward
+  crdp-followup/             随访业务：patient implant plan task compare contact report notice stats dashboard importer ward research
+                             （research = 科研模块：项目与成员、方案、研究入组、研究基线与记录、导入、对比、统计导出、报告）
                              每个子域分 api / app / domain / infra 四层
 frontend/                    pnpm workspace。官方 Vben Admin 5.7.0，只保留 Ant Design Vue 路径（ADR 0002）
   apps/web-hospital/         医院端（端口 14173），基于 Vben web-antd
@@ -54,7 +56,7 @@ frontend/                    pnpm workspace。官方 Vben Admin 5.7.0，只保�
   packages/viewer/           报告单查看器（水印预览）
 deploy/                      本地 MySQL 初始化（演示租户库）
 iac/                         华为云资源 IaC 草稿（运维任务产出；真实云操作由持账号运维执行，rds-prod/ 见 E22-T04、cce-prod/ 见 E22-T05、obs-archive/ 见 E22-T08）
-scripts/                     dev.sh、check_flyway_versions.py、check_rds_baseline.py、check_cce_baseline.py、check_worm_baseline.py、restore_tenant.sh、check_restore_script.py、cross_region_drill.sh、check_cross_region_drill.py、drill_recovery_check.py、pentest_intake.py、check_pentest_docs.py、check_pentest_remediation.py、check_pentest_remediation_frontend.py、uat_intake.py、check_uat_docs.py、check_uat_remediation.py、check_uat_remediation_fullstack1.py、check_uat_remediation_c_fullstack1.py、check_mlps_docs.py、mlps_onsite_intake.py、check_mlps_onsite.py、check_mlps_remediation.py、check_mlps_remediation_frontend.py、uat_retest.py、check_uat_retest.py
+scripts/                     dev.sh、check_flyway_versions.py、check_legacy_view_usage.py、check_rds_baseline.py、check_cce_baseline.py、check_worm_baseline.py、restore_tenant.sh、check_restore_script.py、cross_region_drill.sh、check_cross_region_drill.py、drill_recovery_check.py、pentest_intake.py、check_pentest_docs.py、check_pentest_remediation.py、check_pentest_remediation_frontend.py、uat_intake.py、check_uat_docs.py、check_uat_remediation.py、check_uat_remediation_fullstack1.py、check_uat_remediation_c_fullstack1.py、check_mlps_docs.py、mlps_onsite_intake.py、check_mlps_onsite.py、check_mlps_remediation.py、check_mlps_remediation_frontend.py、uat_retest.py、check_uat_retest.py
 docs/                        需求、任务、设计、接口、ADR、待确认问题
 .github/workflows/ci.yml     CI
 ```
@@ -79,6 +81,7 @@ cd frontend && pnpm install && pnpm dev
 
 ```bash
 python3 scripts/check_flyway_versions.py
+python3 scripts/check_legacy_view_usage.py     # 普通代码只经 legacy 视图读基表、不直接引用 rs_*
 mvn -B -f backend/pom.xml spotless:check test        # 格式不过就先 mvn -f backend/pom.xml spotless:apply
 cd frontend && pnpm format:check && pnpm lint && pnpm test && pnpm build
 ```
@@ -91,11 +94,17 @@ cd frontend && pnpm format:check && pnpm lint && pnpm test && pnpm build
 
 1. **租户数据库隔离**。平台库 `crdp_platform` 与每院一个租户库 `t_{租户编码}`；租户库的表**不带 `tenant_id`**。租户只来自登录令牌（不信任请求参数或请求头里的租户），`TenantRoutingDataSource` 据此选连接池；没有租户上下文不允许访问数据库（`MissingTenantContextException`）。异步任务、定时作业必须显式设置并清理租户上下文（`TenantContextTaskDecorator`），按租户逐个执行。医院账号不能调平台接口，反之亦然。
 2. **数据范围默认拒绝**。受控表（患者及其子表、任务、记录、报告单等，登记在 `ControlledTables`）的查询必须带 `@DataScope`，或在调度入口用 `@IgnoreScope` 并写明原因；没声明 → 40302（这是后端缺陷，不是用户错误）。范围为空 → 追加 `AND (1 = 0)`，返回空结果而不是报错。越范围访问单个对象返回 **40400**（不暴露对象存在）。统计、导出、通知跳转、重复提示全部按当前用户范围计算。
+
+   **普通业务不得直接查基表**。研究入组、研究任务、研究记录、研究报告单和普通数据共用基表（`fu_enrollment`、`fu_task`、`fu_record`、`rpt_report` 及其子表），靠研究归属列区分。普通业务读这些表只能经 `fu_legacy_*` / `rpt_legacy_*` 视图（只含研究归属为空的行，已登记在 `ControlledTables`），也不得直接引用 `rs_*`；直接查基表会让研究数据绕过「项目成员 ∩ 院内患者范围」的授权。`scripts/check_legacy_view_usage.py` 在 CI 拦截，确需直接访问的在脚本 `ALLOWLIST` 登记并写明理由。
 3. **脱敏与明文查看**。敏感字段（姓名、手机号、证件号、病案号 / 病历号、住址等）默认按字段策略返回脱敏值；列表、表格**不提供逐行明文**。明文只能通过专用接口逐字段获取：需权限 `followup:patient:plain` + 二次确认 + 写数据访问审计；前端只在内存中保存明文，**60 秒后自动恢复脱敏**，不写 localStorage / IndexedDB / 日志 / URL。加解密只走 `CryptoService`，业务代码不直接调用算法库。
 4. **审计日志**。增删改、配置 / 权限 / 状态变更、登录事件、查看明文、导出、打印、下载、批量查询、平台租户视角访问、被拒绝的操作，全部写审计（`AuditLogger`）。审计只追加（INSERT），没有修改与删除接口；敏感值只存摘要。详见 `docs/api/audit.md`。
 5. **种子与测试数据不得含真实数据**。种子、测试、示例、截图、文档中的姓名一律写成“张医生（示例）”这类带“示例”标记的虚构值；不得出现真实的患者姓名、手机号、身份证号、病案号、患者编号。医院提供的样例 Excel 和竞品截图**不得**进入仓库。日志和异常里不写口令、令牌、患者明文。
 6. **所有数据库变更走 Flyway**。脚本只新增、不修改已有脚本；平台库与租户库各自版本号不重复（`check_flyway_versions.py`）；改菜单、权限码、开关、字典也通过新迁移完成。不要手工改库，不要用 JPA 自动建表。
-7. **按租户的功能开关**。医院之间的差异用功能开关（`@RequireModule` / 功能码，如 `wide_import`、`implant`、`eri_cycle`、`compare_highlight`）和租户配置实现，**不要写 `if (tenant == "A")`**。开关关闭：后端返回 40301，前端隐藏入口。
+
+   **模块迁移目录**。租户库脚本按模块分目录：`db/tenant/base`、`followup`、`research`（新模块在 `ModuleRegistry` 登记时给出目录）。基表及基表上的视图、索引放随访目录，模块自己的表放自己的目录；随访目录的脚本不得引用 `rs_*`。租户全量迁移（`TenantSchemaMigrator.migrateTenant`：应用启动、租户数据源注册、升级批次）取**全部已登记模块**的目录（`ModuleRegistry.tenantMigrationLocations()`），带完整校验，**不按租户裁剪**——所以新模块的表会进入每个租户库，未开通只是没有数据、接口不开放；模块开通时的按模块迁移只是幂等兜底。给基表加列时必须在同一脚本里重建对应的 legacy 视图（视图用 `SELECT *` 定义）。
+7. **按租户的功能开关**。医院之间的差异用功能开关（`@RequireModule` / 功能码，如 `wide_import`、`implant`、`eri_cycle`、`compare_highlight`）和租户配置实现，**不要写 `if (tenant == "A")`**。开关关闭：后端返回 40301，前端隐藏入口。独立模块（如 `research`）随平台发版、默认不开通，由平台端按租户开通（`@RequireModule`）。
+
+   **医院定制需求的交付方式（ADR 0010）**：能用配置表达的用配置（字段、表单、计划、规则）；独立功能写进平台并加功能开关；要改变共享研究流程行为的，写进平台、加开关，并经**三处研究流程扩展点**（记录提交、排期、统计与导出）接入——不在共享方法里按开关堆分支。不做运行时安装的插件包，不做低代码平台；扩展点不够用时先停下记录，不要自行新增。
 8. **表单模板驱动字段**。基线、随访、植入等表单的字段、分组、校验、显示条件、默认值来自字段字典与表单模板（`crdp-form`、`packages/form-engine`）；不要在页面里硬编码业务字段。新增字段 = 改字典 / 模板配置（迁移），不是改 Vue 组件。
 9. **权限码**格式 `{模块}:{资源}:{动作}`，创建后不改名（见 OQ-11）。后端用 `@RequiresPermission`（缺权限 40300），前端用 `packages/rules` 判断按钮显示——前端隐藏不能代替后端校验。
 10. **乐观锁与自动保存**。可编辑对象带 `version`；保存带 `baseVersion`，冲突返回 409 并进入冲突流程（保留我的并覆盖 / 加载服务器版本，**不做字段级合并**）。前端每 30 秒及失焦写 IndexedDB 草稿；有改动时每 2 分钟保存服务器草稿。
@@ -109,6 +118,8 @@ cd frontend && pnpm format:check && pnpm lint && pnpm test && pnpm build
 - `crdp-framework` 里的 `Unsupported*` 是占位实现（存储、通知、作业、Excel、outbox），实现真实适配器时替换它们，接口签名需要改时先写 ADR。
 - 时间：接口用 ISO-8601 带时区（如 `+08:00`）；业务日期（出院日期、随访日期、窗口）按北京时间（Asia/Shanghai）用 `LocalDate` 计算。超过 2^53 的 ID 序列化为字符串。
 - 测试：每个接口至少覆盖 正常 / 无权限（40300）/ 越范围（40400）/ 开关关闭（40301）/ 校验失败；租户隔离相关改动必须有双租户用例（参考 `TenantRoutingDataSourceTest`）；数据范围改动参考 `DataScopeGuardTest`。集成测试用虚构数据。
+- 敏感权限（`plt_sensitive_perm`）：默认不进可分配范围、不向任何角色补授，须平台端按租户放开（原因必填）后租户管理员才能授予角色；医院端新增的导出类权限（不含导出审批）一律登记为敏感权限。平台端接口 `PUT /api/platform/tenants/{id}/scope` 提交的是期望的可分配**全集**。
+- 依赖 MySQL 的集成测试（`*IT`，按 `CRDP_IT_MYSQL_PORT` 门控）自建自清：清理放在 finally 或类级 `@AfterAll`，不依赖用例执行顺序之外的状态；surefire 报告里出现 Skipped 不算通过。
 
 ## 7. 前端约定
 
@@ -116,7 +127,7 @@ cd frontend && pnpm format:check && pnpm lint && pnpm test && pnpm build
 - 外壳是官方 Vben Admin 5（Ant Design Vue）。侧栏、顶栏、多标签页保持 Vben 默认样式，只通过 preferences 和 Ant Design Vue theme 套用 `tokens.ts`。不要引入 Element Plus、Naive UI、TDesign、antdv-next，不要恢复 `@crdp/admin-shell`。
 - 组件优先用 Ant Design Vue；业务组件按 `components.md` 的名称、props、事件实现。样板在 `apps/web-hospital/src/components/followup/`，说明见 `docs/design/reference-pages.md`。表单引擎仍在 `form-engine`，查看器仍在 `viewer`。
 - 表格每页 20 条；整页表单在新标签页打开；Enter 不提交，Ctrl/⌘+S 暂存，Ctrl/⌘+Enter 提交。
-- 只有 `pages.md` 标明的 5 个页面做平板 / 手机适配，其余页面在手机上显示 `MobileBlocker`。
+- 只有 `pages.md` 标明的页面做平板 / 手机适配（名单在 `apps/web-hospital/src/router/responsive-routes.ts`，新增页面须同步 `pages.md` 与 `docs/testing/device-matrix.md`），其余页面在手机上显示 `MobileBlocker`。
 - 水印：`姓名（账号）· 医院名称 · 预览时间（精确到分钟）`，所有报告单预览都要有。
 - 菜单与按钮由后端下发（`/menus`、`me.permissions`）；收到 40300 或 `permissionVersion` 变化时刷新菜单与权限。
 - 接口类型写在 `packages/api`，与 `docs/api/` 一致；不要在页面里拼 URL 字符串散落各处。

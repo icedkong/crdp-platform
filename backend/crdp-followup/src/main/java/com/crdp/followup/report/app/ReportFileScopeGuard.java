@@ -19,13 +19,47 @@ public class ReportFileScopeGuard implements ReportFileScopePort {
 
     private final ReportPatientGateway patientScope;
 
-    public ReportFileScopeGuard(ReportMapper mapper, ReportPatientGateway patientScope) {
+    private final com.crdp.followup.report.infra.mapper.ResearchReportMapper research;
+    private final ResearchReportService researchReports;
+
+    public ReportFileScopeGuard(
+            ReportMapper mapper,
+            ReportPatientGateway patientScope,
+            com.crdp.followup.report.infra.mapper.ResearchReportMapper research,
+            ResearchReportService researchReports) {
+        this.research = research;
+        this.researchReports = researchReports;
         this.mapper = mapper;
         this.patientScope = patientScope;
     }
 
     @Override
+    public boolean isResearchFile(long fileId) {
+        return research.researchEnrollment(fileId) != null;
+    }
+
+    @Override
     public ReportFileView requireReportFileReadable(long fileId) {
+        if (isResearchFile(fileId)) {
+            var file = research.file(fileId);
+            var actor = com.crdp.framework.security.CurrentSession.requireHospital();
+            if (file == null || !actor.hospital() || !actor.openedModules().contains("research"))
+                throw unavailable();
+            boolean pending =
+                    "PENDING".equals(file.status())
+                            && file.owner() == actor.userId()
+                            && actor.permissionCodes().contains("research:report:upload");
+            boolean attached =
+                    "ATTACHED".equals(file.status())
+                            && file.reportId() != null
+                            && actor.permissionCodes().contains("research:report:view");
+            if (!pending && !attached) throw unavailable();
+            researchReports.target(file.patientId(), file.enrollmentId(), file.recordId(), pending);
+            return attached
+                    ? new ReportFileView(
+                            file.reportId(), file.typeCode(), file.typeName(), file.nameSnapshot())
+                    : null;
+        }
         ReportMapper.ReportFileContextRow row = mapper.reportFileContext(fileId);
         if (row == null) {
             return null; // 未挂报告单：维持文件服务既有口径（沟通录音范围由 ContactAudioScopeGuard 把守）
@@ -35,5 +69,9 @@ public class ReportFileScopeGuard implements ReportFileScopePort {
         }
         return new ReportFileView(
                 row.reportId(), row.typeCode(), row.typeName(), row.nameSnapshot());
+    }
+
+    private static ApiException unavailable() {
+        return new ApiException(404, 40400, "文件不存在或无权访问");
     }
 }

@@ -45,7 +45,7 @@ public interface FollowupTaskAssignMapper {
                    pt.ward_id AS wardId, pt.name_cipher AS nameCipher, pt.mrn_cipher AS mrnCipher,
                    w.name AS wardName, n.name AS nodeName,
                    t.window_start AS windowStart, t.window_end AS windowEnd
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             LEFT JOIN ward w ON w.id = pt.ward_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
@@ -63,7 +63,7 @@ public interface FollowupTaskAssignMapper {
     @Select(
             """
             SELECT id, patient_id AS patientId, status, assignee_id AS assigneeId
-            FROM fu_task WHERE id = #{id}
+            FROM fu_legacy_task WHERE id = #{id}
             """)
     ClaimTaskRow findClaimTaskById(@Param("id") long id);
 
@@ -99,7 +99,7 @@ public interface FollowupTaskAssignMapper {
                             + "数据范围前置校验由批量查询（@DataScope）承担；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET assignee_id = #{newAssigneeId}, lock_version = lock_version + 1
             WHERE id = #{id}
               AND status IN ('PENDING', 'IN_PROGRESS', 'OVERDUE', 'SKIPPED_SUSPENDED')
@@ -117,7 +117,7 @@ public interface FollowupTaskAssignMapper {
                             + "调用方已做患者数据范围校验（40400）；无 SELECT 输出")
     @Update(
             """
-            UPDATE fu_task
+            UPDATE fu_legacy_task
             SET assignee_id = #{operatorId}, lock_version = lock_version + 1
             WHERE id = #{id}
               AND assignee_id IS NULL

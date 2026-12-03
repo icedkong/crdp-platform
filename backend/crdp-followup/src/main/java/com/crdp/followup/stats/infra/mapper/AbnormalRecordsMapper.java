@@ -43,9 +43,9 @@ public interface AbnormalRecordsMapper {
                    p.name_cipher AS nameCipher, p.visit_no AS visitNo,
                    COALESCE(r.visit_date, t.plan_date) AS visitDate,
                    r.first_submitted_at AS submittedAt, r.highlight AS highlight
-            FROM fu_record r
+            FROM fu_legacy_record r
             JOIN pt_patient p ON p.id = r.patient_id AND p.deleted = 0
-            LEFT JOIN fu_task t ON t.id = r.task_id
+            LEFT JOIN fu_legacy_task t ON t.id = r.task_id
             WHERE r.status = 'SUBMITTED' AND r.deleted = 0
               AND r.highlight IS NOT NULL
               AND r.first_submitted_at &gt;= #{since}

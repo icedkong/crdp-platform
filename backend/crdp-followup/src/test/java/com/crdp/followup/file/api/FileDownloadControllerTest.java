@@ -104,7 +104,8 @@ class FileDownloadControllerTest {
                                 "pdf",
                                 "application/pdf",
                                 "复查报告（示例）.pdf",
-                                8));
+                                8,
+                                false));
         ApiResponse<FileDownloadService.DownloadGrant> response = controller.downloadUrl(9L);
         assertEquals(0, response.code());
         assertEquals("/api/hospital/files/download/abc.def", response.data().url());

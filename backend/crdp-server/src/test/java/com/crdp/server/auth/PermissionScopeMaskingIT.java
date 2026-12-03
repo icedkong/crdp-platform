@@ -117,15 +117,17 @@ class PermissionScopeMaskingIT {
 
     // ================================================================ 七种范围类型
 
-    /** 类型一 ALL：任一启用角色为 ALL 即全院，不再改写 SQL（A-WARD-007）；预览不列病区 / 科室清单。 */
+    /** 「任务负责人 = 本人」分支：任务取 fu_legacy_task 视图，研究任务不在其中（研究数据另按项目成员与院内范围共同决定，RS-04）。 */
     private static String assignedPatient(String alias, long user) {
-        return "EXISTS (SELECT 1 FROM fu_task crdp_owned_task WHERE crdp_owned_task.patient_id = "
+        return "EXISTS (SELECT 1 FROM fu_legacy_task crdp_owned_task WHERE"
+                + " crdp_owned_task.patient_id = "
                 + alias
                 + ".id AND crdp_owned_task.assignee_id = "
                 + user
                 + ")";
     }
 
+    /** 类型一 ALL：任一启用角色为 ALL 即全院，不再改写 SQL（A-WARD-007）；预览不列病区 / 科室清单。 */
     @Test
     void allScopeSeesWholeTenantAndDominatesRestrictedRoles() {
         long role = roleWithScope("ITR-PSM-ALL", "IT 全院范围角色（示例）", List.of("ALL"), List.of());

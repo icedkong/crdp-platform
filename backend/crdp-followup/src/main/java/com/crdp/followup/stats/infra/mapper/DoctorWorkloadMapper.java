@@ -63,7 +63,7 @@ public interface DoctorWorkloadMapper {
             """
             <script>
             SELECT p.responsible_user_id AS doctorId, COUNT(*) AS total
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient p ON p.id = t.patient_id AND p.deleted = 0
             WHERE t.status = 'OVERDUE' AND p.responsible_user_id IS NOT NULL
             <if test="wardId != null">AND p.ward_id = #{wardId}</if>

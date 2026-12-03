@@ -56,6 +56,12 @@ export interface PatientBaseline {
   sections: BaselineSection[];
 }
 
+export interface ResearchBaselineView {
+  active: boolean;
+  baseline: PatientBaseline;
+  schema: FormSchema;
+}
+
 /** 暂存草稿请求（E25 契约：changes 只带变更字段，null = 清空）。 */
 export interface BaselineDraftPayload {
   baseVersion: number;
@@ -185,7 +191,11 @@ export function baselineDraftRecordKey(
   userId: null | number | string | undefined,
   patientId: string,
   categoryKey: string,
+  enrollmentId?: string,
 ): string {
+  if (enrollmentId) {
+    return `${tenantCode ?? ''}:${userId ?? ''}:research-baseline:${patientId}:${enrollmentId}:${categoryKey}`;
+  }
   return `${tenantCode ?? ''}:${userId ?? ''}:baseline:${patientId}:${categoryKey}`;
 }
 

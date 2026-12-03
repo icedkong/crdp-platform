@@ -13,6 +13,10 @@ public interface ReportFileScopePort {
     /** 文件未挂任何在册报告单 → 返回 null（维持文件服务既有口径：登录 + 本院台账）； 挂了 → 按患者数据范围校验，越范围 40400 并返回报告单上下文。 */
     ReportFileView requireReportFileReadable(long fileId);
 
+    default boolean isResearchFile(long fileId) {
+        return false;
+    }
+
     /** 文件归属报告单的上下文（下载审计描述「哪份报告单的哪个文件」，A-ATT-006）。 */
     record ReportFileView(long reportId, String typeCode, String typeName, String nameSnapshot) {}
 }

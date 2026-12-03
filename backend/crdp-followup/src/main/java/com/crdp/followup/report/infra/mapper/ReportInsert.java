@@ -187,4 +187,26 @@ public class ReportInsert {
     public Long createdBy() {
         return createdBy;
     }
+
+    private Long researchEnrollmentId;
+    private Long researchRecordId;
+    private String researchUploadDigest;
+
+    public void bindResearch(long enrollment, long record, String uploadDigest) {
+        researchEnrollmentId = enrollment;
+        researchRecordId = record;
+        researchUploadDigest = uploadDigest;
+    }
+
+    public Long getResearchEnrollmentId() {
+        return researchEnrollmentId;
+    }
+
+    public Long getResearchRecordId() {
+        return researchRecordId;
+    }
+
+    public String getResearchUploadDigest() {
+        return researchUploadDigest;
+    }
 }

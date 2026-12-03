@@ -197,4 +197,26 @@ public class FollowupTaskInsertRow {
     public Long getCreatedBy() {
         return createdBy;
     }
+
+    private Long researchProjectId;
+    private Long researchEnrollmentId;
+    private Integer formVersion;
+
+    public void bindResearch(long projectId, long researchId, Integer version) {
+        researchProjectId = projectId;
+        researchEnrollmentId = researchId;
+        formVersion = version;
+    }
+
+    public Long getResearchProjectId() {
+        return researchProjectId;
+    }
+
+    public Long getResearchEnrollmentId() {
+        return researchEnrollmentId;
+    }
+
+    public Integer getFormVersion() {
+        return formVersion;
+    }
 }

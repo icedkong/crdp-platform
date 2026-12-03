@@ -1,6 +1,7 @@
 package com.crdp.server.config;
 
 import com.crdp.framework.crypto.CryptoProperties;
+import com.crdp.platform.module.ModuleRegistry;
 import com.crdp.platform.tenant.TenantResourceRow;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -11,6 +12,20 @@ import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+/**
+ * 平台库与租户库的 Flyway 迁移入口。
+ *
+ * <p>租户库有两种迁移，目录规则不同：
+ *
+ * <ul>
+ *   <li><b>全量迁移</b>（{@link #migrateTenant}）：应用启动、租户数据源注册、升级批次时执行，带完整校验。目录 = 底座 + 全部已登记模块的迁移目录
+ *       （{@link ModuleRegistry#tenantMigrationLocations()}），与租户开通了哪些模块无关。开通与否不改变库结构，未开通的模块只有空表。
+ *   <li><b>按模块迁移</b>（{@link #migrateTenantModule}）：开通流程第 2
+ *       步，只执行该模块目录里的脚本，可重入。全量迁移通常已经把这些脚本应用过，这里作为兜底。
+ * </ul>
+ *
+ * 目录不能按租户裁剪：全量迁移校验「已应用的每个版本都能找到脚本」，开通过某模块的租户在清单缺该目录时会校验失败，库无法路由。
+ */
 @Component
 public class TenantSchemaMigrator {
 
@@ -33,8 +48,8 @@ public class TenantSchemaMigrator {
 
     public void migrateTenant(DataSource dataSource) {
         List<String> locations = new ArrayList<>();
-        locations.add("classpath:db/tenant/base");
-        locations.add("classpath:db/tenant/followup");
+        ModuleRegistry.tenantMigrationLocations()
+                .forEach(location -> locations.add("classpath:" + location));
         if (seedEnabled()) {
             locations.add("classpath:db/tenant/seed");
         }

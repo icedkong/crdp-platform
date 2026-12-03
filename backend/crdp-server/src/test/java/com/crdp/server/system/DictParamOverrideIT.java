@@ -8,12 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.crdp.framework.tenant.TenantContext;
 import com.crdp.server.AuditTableMaintenance;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,12 +43,17 @@ import org.springframework.test.context.ActiveProfiles;
  * </ul>
  *
  * CRDP_IT_MYSQL_PORT 存在时运行（CI 起 docker compose 注入端口）。全部虚构示例数据。
+ *
+ * <p>用例开始前清空租户库的字典与字典项；租户种子里的字典（登记用的
+ * patient_registration_*）在首次清场前记下，全部用例结束后写回——不清场会让本类的用例数不对，不写回则排在后面的用例（如对比 A 与新开通租户配置的
+ * TenantBOnboardingMySqlIT）看到的 A 就缺了这些字典。
  */
 @ActiveProfiles("local")
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "server.port=0")
 @EnabledIfEnvironmentVariable(named = "CRDP_IT_MYSQL_PORT", matches = "\\d+")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DictParamOverrideIT {
 
     private static final String PASSWORD = "Demo@2026";
@@ -55,6 +64,9 @@ class DictParamOverrideIT {
     @Autowired private TestRestTemplate rest;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private com.crdp.server.platform.PlatformConfigCache configCache;
+
+    /** 首次清场前各租户库 cfg_dict / cfg_dict_item 的全部行（「库:表」→ 行），{@link #restoreDictionaries()} 写回。 */
+    private final Map<String, List<Map<String, Object>>> dictionariesBefore = new LinkedHashMap<>();
 
     @BeforeEach
     @AfterEach
@@ -90,6 +102,7 @@ class DictParamOverrideIT {
                                         + " ('tenant.db.pool.max','report.footer.note',?)",
                                 PROBE_KEY);
                         jdbc.update("DELETE FROM cfg_param_log");
+                        rememberDictionaries(tenant);
                         jdbc.update("DELETE FROM cfg_dict_log");
                         jdbc.update("DELETE FROM cfg_dict_item");
                         jdbc.update("DELETE FROM cfg_dict");
@@ -99,6 +112,47 @@ class DictParamOverrideIT {
                                         + " OR event_type LIKE 'DICT_%'");
                     });
         }
+    }
+
+    /** 首次清场前记下租户库的字典与字典项；之后的用例开始时表已被清空，不能再记。 */
+    private void rememberDictionaries(String tenant) {
+        for (String table : new String[] {"cfg_dict", "cfg_dict_item"}) {
+            dictionariesBefore.computeIfAbsent(
+                    tenant + ":" + table, key -> jdbc.queryForList("SELECT * FROM " + table));
+        }
+    }
+
+    /** 全部用例结束后把首次清场前的字典与字典项写回，并清掉配置缓存。 */
+    @AfterAll
+    void restoreDictionaries() {
+        for (String tenant : new String[] {"demoa", "demob"}) {
+            runInTenant(
+                    tenant,
+                    () -> {
+                        jdbc.update("DELETE FROM cfg_dict_item");
+                        jdbc.update("DELETE FROM cfg_dict");
+                        writeBack(tenant, "cfg_dict");
+                        writeBack(tenant, "cfg_dict_item");
+                    });
+        }
+        configCache.evict();
+    }
+
+    private void writeBack(String tenant, String table) {
+        List<Map<String, Object>> rows = dictionariesBefore.get(tenant + ":" + table);
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        List<String> columns = List.copyOf(rows.get(0).keySet());
+        jdbc.batchUpdate(
+                "INSERT INTO "
+                        + table
+                        + " ("
+                        + String.join(", ", columns)
+                        + ") VALUES ("
+                        + String.join(", ", Collections.nCopies(columns.size(), "?"))
+                        + ")",
+                rows.stream().map(row -> row.values().toArray()).toList());
     }
 
     // ---------------------------------------------------------------- 租户参数覆盖（验收主链路）

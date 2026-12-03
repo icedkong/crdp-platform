@@ -1,5 +1,6 @@
 package com.crdp.followup.notice.infra.mapper;
 
+import com.crdp.framework.datascope.IgnoreScope;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -15,7 +16,18 @@ import org.apache.ibatis.annotations.Update;
  * ControlledTables（台账无患者维度，接口按权限码 followup:notice:config 控制）。
  */
 @Mapper
+@IgnoreScope(reason = "研究发送记录按查询者的项目成员和患者范围过滤，后台按接收人检查任务授权")
 public interface NotifySendLogMapper {
+
+    String VISIBLE =
+            """
+        AND (s.research_task_id IS NULL
+        <if test="research">
+          OR EXISTS (SELECT 1 FROM rs_notice_task_access a
+            WHERE a.task_id=s.research_task_id AND a.user_id=#{actor})
+        </if>
+        )
+        """;
 
     /** 该幂等键是否已记录（重放识别）。 */
     @Select("SELECT COUNT(*) FROM ntf_send_log WHERE dedup_key = #{dedupKey}")
@@ -35,7 +47,7 @@ public interface NotifySendLogMapper {
             """
             SELECT id, event_type AS eventType, recipient_id AS recipientId, channel,
                    send_status AS sendStatus, title, detail, dedup_key AS dedupKey,
-                   sent_at AS sentAt, created_at AS createdAt
+                   sent_at AS sentAt, created_at AS createdAt, research_task_id AS researchTaskId
             FROM ntf_send_log
             WHERE recipient_id = #{recipientId} AND channel = 'SMS' AND send_status = 'QUEUED'
             ORDER BY id
@@ -96,6 +108,16 @@ public interface NotifySendLogMapper {
             """)
     int insert(NotifySendLogRow row);
 
+    @Insert(
+            """
+        INSERT INTO ntf_send_log
+          (event_type,recipient_id,channel,send_status,title,detail,dedup_key,sent_at,research_task_id)
+        VALUES (#{row.eventType},#{row.recipientId},#{row.channel},#{row.sendStatus},#{row.title},
+          #{row.detail},#{row.dedupKey},#{row.sentAt},#{task})
+        ON DUPLICATE KEY UPDATE id=id
+        """)
+    int insertResearch(@Param("row") NotifySendLogRow row, @Param("task") long task);
+
     /** 条件查一页（E09-T07 / A-NTF-006「按事件、渠道、结果、日期、接收人查询」），id 倒序。 */
     @Select(
             """
@@ -106,6 +128,9 @@ public interface NotifySendLogMapper {
             FROM ntf_send_log s
             LEFT JOIN sys_user u ON u.id = s.recipient_id
             <where>
+            """
+                    + VISIBLE
+                    + """
               <if test="eventType != null">AND s.event_type = #{eventType}</if>
               <if test="channel != null">AND s.channel = #{channel}</if>
               <if test="sendStatus != null">AND s.send_status = #{sendStatus}</if>
@@ -118,6 +143,8 @@ public interface NotifySendLogMapper {
             </script>
             """)
     List<NotifySendLogItemRow> search(
+            @Param("actor") long actor,
+            @Param("research") boolean research,
             @Param("eventType") String eventType,
             @Param("channel") String channel,
             @Param("sendStatus") String sendStatus,
@@ -133,6 +160,9 @@ public interface NotifySendLogMapper {
             <script>
             SELECT COUNT(*) FROM ntf_send_log s
             <where>
+            """
+                    + VISIBLE
+                    + """
               <if test="eventType != null">AND s.event_type = #{eventType}</if>
               <if test="channel != null">AND s.channel = #{channel}</if>
               <if test="sendStatus != null">AND s.send_status = #{sendStatus}</if>
@@ -143,6 +173,8 @@ public interface NotifySendLogMapper {
             </script>
             """)
     long count(
+            @Param("actor") long actor,
+            @Param("research") boolean research,
             @Param("eventType") String eventType,
             @Param("channel") String channel,
             @Param("sendStatus") String sendStatus,
@@ -153,12 +185,18 @@ public interface NotifySendLogMapper {
     /** 单条（重试用；不存在 → 应用层 40400）。 */
     @Select(
             """
+            <script>
             SELECT id, event_type AS eventType, recipient_id AS recipientId, channel,
                    send_status AS sendStatus, title, detail, dedup_key AS dedupKey,
-                   sent_at AS sentAt, created_at AS createdAt
-            FROM ntf_send_log WHERE id = #{id}
+                   sent_at AS sentAt, created_at AS createdAt, research_task_id AS researchTaskId
+            FROM ntf_send_log s WHERE id = #{id}
+            """
+                    + VISIBLE
+                    + """
+            </script>
             """)
-    NotifySendLogRow find(@Param("id") long id);
+    NotifySendLogRow find(
+            @Param("id") long id, @Param("actor") long actor, @Param("research") boolean research);
 
     /**
      * 失败重试（A-NTF-006「失败可重试」）：FAILED → QUEUED（短信由 E09-T05 汇总作业按人合并发送， 同样受免打扰与每日上限约束）。 条件带
@@ -166,9 +204,17 @@ public interface NotifySendLogMapper {
      */
     @Update(
             """
-            UPDATE ntf_send_log
-            SET send_status = 'QUEUED', sent_at = NULL, detail = #{detail}
-            WHERE id = #{id} AND send_status = 'FAILED'
-            """)
-    int requeue(@Param("id") long id, @Param("detail") String detail);
+        <script>
+        UPDATE ntf_send_log s SET send_status='QUEUED',sent_at=NULL,detail=#{detail}
+        WHERE id=#{id} AND send_status='FAILED'
+        """
+                    + VISIBLE
+                    + """
+        </script>
+        """)
+    int requeue(
+            @Param("id") long id,
+            @Param("detail") String detail,
+            @Param("actor") long actor,
+            @Param("research") boolean research);
 }

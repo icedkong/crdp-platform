@@ -49,7 +49,7 @@ public interface DashboardStatsMapper {
             """
             <script>
             SELECT COUNT(*)
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient p ON p.id = t.patient_id AND p.deleted = 0
             WHERE t.status = #{status}
             <if test="wardId != null">AND p.ward_id = #{wardId}</if>
@@ -66,7 +66,7 @@ public interface DashboardStatsMapper {
             """
             <script>
             SELECT COUNT(*)
-            FROM fu_record r
+            FROM fu_legacy_record r
             JOIN pt_patient p ON p.id = r.patient_id AND p.deleted = 0
             WHERE r.status = 'SUBMITTED' AND r.deleted = 0 AND r.highlight IS NOT NULL
               AND r.first_submitted_at &gt;= #{since}
@@ -81,7 +81,7 @@ public interface DashboardStatsMapper {
     @Select(
             """
             <script>
-            SELECT COUNT(*) FROM fu_record r
+            SELECT COUNT(*) FROM fu_legacy_record r
             JOIN pt_patient p ON p.id = r.patient_id AND p.deleted = 0
             WHERE r.status = 'SUBMITTED' AND r.deleted = 0 AND r.highlight IS NOT NULL
               AND r.first_submitted_at IS NULL
@@ -99,7 +99,7 @@ public interface DashboardStatsMapper {
             """
             <script>
             SELECT COUNT(*)
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.status = 'NORMAL' AND r.digitize_status = #{digitizeStatus}
             <if test="wardId != null">AND pt.ward_id = #{wardId}</if>

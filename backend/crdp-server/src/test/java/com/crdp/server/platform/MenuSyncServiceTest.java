@@ -553,6 +553,297 @@ class MenuSyncServiceTest {
                         "ENABLED"));
     }
 
+    /**
+     * 科研项目模块的库内行（平台库 V114～V123 同构）：{id, 父 id, 类型, 标题, 路由名, 路径, 组件, 权限码, 排序}。
+     * 按钮挂在科研项目（9600）下，基线的两个按钮挂在研究基线（9609）下。
+     */
+    private static List<MenuRow> researchRows() {
+        return java.util.stream.Stream.of(
+                        new String[] {
+                            "9600",
+                            "0",
+                            "MENU",
+                            "科研项目",
+                            "ResearchProjects",
+                            "/research/projects",
+                            "research/projects/index",
+                            "research:project:view",
+                            "45",
+                        },
+                        new String[] {
+                            "9601",
+                            "9600",
+                            "BUTTON",
+                            "新建项目",
+                            null,
+                            null,
+                            null,
+                            "research:project:create",
+                            "10",
+                        },
+                        new String[] {
+                            "9602",
+                            "9600",
+                            "BUTTON",
+                            "维护项目成员",
+                            null,
+                            null,
+                            null,
+                            "research:member:manage",
+                            "20",
+                        },
+                        new String[] {
+                            "9603",
+                            "9600",
+                            "BUTTON",
+                            "查看研究方案",
+                            null,
+                            null,
+                            null,
+                            "research:protocol:view",
+                            "30",
+                        },
+                        new String[] {
+                            "9604",
+                            "9600",
+                            "BUTTON",
+                            "编辑研究方案",
+                            null,
+                            null,
+                            null,
+                            "research:protocol:edit",
+                            "40",
+                        },
+                        new String[] {
+                            "9605",
+                            "9600",
+                            "BUTTON",
+                            "发布研究方案",
+                            null,
+                            null,
+                            null,
+                            "research:protocol:publish",
+                            "50",
+                        },
+                        new String[] {
+                            "9606",
+                            "9600",
+                            "BUTTON",
+                            "查看研究入组",
+                            null,
+                            null,
+                            null,
+                            "research:enrollment:view",
+                            "60",
+                        },
+                        new String[] {
+                            "9607",
+                            "9600",
+                            "BUTTON",
+                            "研究入组",
+                            null,
+                            null,
+                            null,
+                            "research:enrollment:create",
+                            "70",
+                        },
+                        new String[] {
+                            "9608",
+                            "9600",
+                            "BUTTON",
+                            "退出研究",
+                            null,
+                            null,
+                            null,
+                            "research:enrollment:exit",
+                            "80",
+                        },
+                        new String[] {
+                            "9609",
+                            "9600",
+                            "MENU",
+                            "研究基线",
+                            "ResearchBaselineEdit",
+                            "/research/patients/:id/enrollments/:enrollmentId/baseline",
+                            "followup/patient/baseline-edit",
+                            "research:baseline:view",
+                            "90",
+                        },
+                        new String[] {
+                            "9610",
+                            "9609",
+                            "BUTTON",
+                            "编辑研究基线",
+                            null,
+                            null,
+                            null,
+                            "research:baseline:edit",
+                            "10",
+                        },
+                        new String[] {
+                            "9611",
+                            "9609",
+                            "BUTTON",
+                            "锁定或解锁研究基线",
+                            null,
+                            null,
+                            null,
+                            "research:baseline:lock",
+                            "20",
+                        },
+                        new String[] {
+                            "9612",
+                            "9600",
+                            "MENU",
+                            "查看研究随访记录",
+                            "ResearchRecordForm",
+                            "/research/patients/:id/enrollments/:enrollmentId/records/:recordId",
+                            "research/record/index",
+                            "research:record:view",
+                            "100",
+                        },
+                        new String[] {
+                            "9613",
+                            "9600",
+                            "BUTTON",
+                            "录入研究随访记录",
+                            null,
+                            null,
+                            null,
+                            "research:record:edit",
+                            "110",
+                        },
+                        new String[] {
+                            "9614",
+                            "9600",
+                            "BUTTON",
+                            "新增研究临时任务",
+                            null,
+                            null,
+                            null,
+                            "research:task:create",
+                            "120",
+                        },
+                        new String[] {
+                            "9615",
+                            "9600",
+                            "BUTTON",
+                            "查看研究报告",
+                            null,
+                            null,
+                            null,
+                            "research:report:view",
+                            "130",
+                        },
+                        new String[] {
+                            "9616",
+                            "9600",
+                            "BUTTON",
+                            "归档研究报告",
+                            null,
+                            null,
+                            null,
+                            "research:report:upload",
+                            "140",
+                        },
+                        new String[] {
+                            "9617",
+                            "9600",
+                            "BUTTON",
+                            "映射研究报告",
+                            null,
+                            null,
+                            null,
+                            "research:report:map",
+                            "150",
+                        },
+                        new String[] {
+                            "9618",
+                            "9600",
+                            "BUTTON",
+                            "导入研究记录",
+                            null,
+                            null,
+                            null,
+                            "research:import:manage",
+                            "160",
+                        },
+                        new String[] {
+                            "9619",
+                            "9600",
+                            "BUTTON",
+                            "查看研究联系记录",
+                            null,
+                            null,
+                            null,
+                            "research:contact:view",
+                            "170",
+                        },
+                        new String[] {
+                            "9620",
+                            "9600",
+                            "BUTTON",
+                            "维护研究联系记录",
+                            null,
+                            null,
+                            null,
+                            "research:contact:edit",
+                            "180",
+                        },
+                        new String[] {
+                            "9621",
+                            "9600",
+                            "BUTTON",
+                            "查看研究统计",
+                            null,
+                            null,
+                            null,
+                            "research:stats:view",
+                            "190",
+                        },
+                        new String[] {
+                            "9622",
+                            "9600",
+                            "BUTTON",
+                            "导出研究统计",
+                            null,
+                            null,
+                            null,
+                            "research:stats:export",
+                            "200",
+                        },
+                        new String[] {
+                            "9623",
+                            "9600",
+                            "BUTTON",
+                            "审批研究导出",
+                            null,
+                            null,
+                            null,
+                            "research:export:approve",
+                            "210",
+                        })
+                .map(MenuSyncServiceTest::researchRow)
+                .toList();
+    }
+
+    private static MenuRow researchRow(String[] fields) {
+        MenuRow row =
+                manifestRow(
+                        Long.parseLong(fields[0]),
+                        Long.parseLong(fields[1]),
+                        fields[2],
+                        fields[3],
+                        fields[4],
+                        fields[5],
+                        fields[6],
+                        fields[7],
+                        Integer.parseInt(fields[8]),
+                        "ENABLED");
+        row.setModuleCode("research");
+        return row;
+    }
+
     @BeforeEach
     void setUp() {
         service =
@@ -565,6 +856,10 @@ class MenuSyncServiceTest {
         lenient()
                 .when(platformMapper.listManifestMenus("followup", "HOSPITAL"))
                 .thenReturn(seedRows());
+        // 科研项目模块也在清单里（RS-03 起），库内行与种子同构时该模块不产生差异
+        lenient()
+                .when(platformMapper.listManifestMenus("research", "HOSPITAL"))
+                .thenReturn(researchRows());
         lenient()
                 .when(platformMapper.findMenuIdByRouteName("HOSPITAL", "Followup"))
                 .thenReturn(20L);

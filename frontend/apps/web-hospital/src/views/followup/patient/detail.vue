@@ -143,7 +143,9 @@ import { useBreakpoint } from '#/reference/use-breakpoint';
 import { useFeature } from '#/reference/use-feature';
 import { usePermission } from '#/reference/use-permission';
 import { useWatermarkViewer } from '#/reference/use-watermark-viewer';
+import { useTenantViewStore } from '#/store';
 import { canEditSubmittedRecord as canEditSubmittedRecordLogic } from '#/views/followup/record/logic';
+import ResearchParticipation from '#/views/research/participation/index.vue';
 
 import {
   contactCardLines,
@@ -187,6 +189,10 @@ defineOptions({ name: 'FollowupPatientDetail' });
 const route = useRoute();
 const router = useRouter();
 const { hasPermission } = usePermission();
+const researchTenantView = useTenantViewStore();
+const researchVisible = computed(
+  () => !researchTenantView.active && hasPermission('research:enrollment:view'),
+);
 // G3：报告单页签按租户功能开关 report 显隐（E19-T04 useFeature；关闭后后端 40301）
 const { isEnabled: isFeatureEnabled } = useFeature();
 const reportTabVisible = computed(() => isFeatureEnabled('report'));
@@ -216,18 +222,24 @@ const tab = ref(
     initialTab,
     reportTabVisible.value,
     trendTabVisible.value,
+    researchVisible.value,
   ),
 );
 
 /** 页签清单（G3：报告单 / 参数趋势开关关闭直接隐藏，其余总是显示；测试见 detail-tabs-logic.spec.ts）。 */
 const visibleTabs = computed(() =>
-  visiblePatientDetailTabs(reportTabVisible.value, trendTabVisible.value),
+  visiblePatientDetailTabs(
+    reportTabVisible.value,
+    trendTabVisible.value,
+    researchVisible.value,
+  ),
 );
 
 // G3：开关关闭时页签不渲染——?tab= 直链 / 关闭瞬间的当前页签回落基线资料
 watch(
-  [tab, reportTabVisible, trendTabVisible],
-  ([current, reportOn, trendOn]) => {
+  [tab, reportTabVisible, trendTabVisible, researchVisible],
+  ([current, reportOn, trendOn, researchOn]) => {
+    if (current === 'research' && !researchOn) tab.value = 'baseline';
     if (current === 'reports' && !reportOn) tab.value = 'baseline';
     if (current === 'trend' && !trendOn) tab.value = 'baseline';
   },
@@ -1338,6 +1350,11 @@ onBeforeUnmount(() => releasePreviewUrls(Object.values(thumbnailUrls.value)));
       <!-- G3：页签清单由 detail-tabs-logic 组装（报告单随功能开关 report 显隐，操作日志总是显示） -->
       <TabPane v-for="item in visibleTabs" :key="item.key" :tab="item.label" />
     </Tabs>
+    <ResearchParticipation
+      v-if="tab === 'research' && researchVisible"
+      :key="patientId"
+      :patient-id="patientId"
+    />
 
     <div
       v-if="tab === 'baseline'"

@@ -13,8 +13,8 @@ import org.apache.ibatis.annotations.Select;
  * <b>计划外随访与草稿不作对比对象</b>（UNPLANNED 由 source 过滤、草稿由 status 过滤）； 排序键「对比时点」= {@code visit_date ?? 关联任务
  * plan_date}（TASK 记录不落 visit_date，年度时点即计划日期）， 取早于本次、最近的一条。
  *
- * <p>任务计划日期<b>不与候选查询 JOIN</b>：受限范围下改写器对 JOIN 里的每张受控表各挂一条 EXISTS（E07-02）， LEFT JOIN fu_task 会被
- * EXISTS 收紧成内连接，把无任务的补录候选整行滤掉——改为候选行带 task_id、 由应用层对 visit_date 为空的行批量补查（{@link
+ * <p>任务计划日期<b>不与候选查询 JOIN</b>：受限范围下改写器对 JOIN 里的每张受控表各挂一条 EXISTS（E07-02）， LEFT JOIN fu_legacy_task
+ * 会被 EXISTS 收紧成内连接，把无任务的补录候选整行滤掉——改为候选行带 task_id、 由应用层对 visit_date 为空的行批量补查（{@link
  * #findTaskPlanDates}）。
  *
  * <p>无上一次随访时回落基线分节 {@code pt_baseline_section}（第 1 年与基线出院前超声对比，Q41）——基线无 提交语义，分节当前值即回落值。 语句带
@@ -41,7 +41,7 @@ public interface CompareSourceMapper {
             """
             SELECT r.id, r.source, r.visit_date AS visitDate, r.task_id AS taskId,
                    r.implant_id AS implantId, r.data
-            FROM fu_record r
+            FROM fu_legacy_record r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.patient_id = #{patientId}
               AND r.id <> #{recordId}
@@ -57,14 +57,14 @@ public interface CompareSourceMapper {
             @Param("formCode") String formCode);
 
     /**
-     * 当前记录的器械维度（E21-T11 / C-FU-010、OQ-130③）：fu_record.implant_id（创建 / 提交时按随访日期解析落列， followup
+     * 当前记录的器械维度（E21-T11 / C-FU-010、OQ-130③）：fu_legacy_record.implant_id（创建 / 提交时按随访日期解析落列， followup
      * V87）；implant 开关关闭的租户（A / B）与历史空行 null——null 时对比候选不做器械过滤（既有行为）。
      */
     @com.crdp.framework.datascope.DataScope(resource = "patient")
     @Select(
             """
             SELECT r.implant_id
-            FROM fu_record r
+            FROM fu_legacy_record r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.id = #{recordId} AND r.deleted = 0
             """)
@@ -79,7 +79,7 @@ public interface CompareSourceMapper {
             """
             <script>
             SELECT t.id AS taskId, t.plan_date AS planDate
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             WHERE t.id IN
             <foreach collection="taskIds" item="item" open="(" separator="," close=")">#{item}</foreach>
@@ -92,7 +92,7 @@ public interface CompareSourceMapper {
     @Select(
             """
             SELECT t.plan_date
-            FROM fu_task t
+            FROM fu_legacy_task t
             JOIN pt_patient pt ON pt.id = t.patient_id AND pt.deleted = 0
             WHERE t.record_id = #{recordId}
             """)

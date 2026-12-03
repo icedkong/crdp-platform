@@ -213,8 +213,8 @@ class NoticeInboxServiceTest {
     /** 列表：只查本人（recipient 条件由服务层填充）、未读过滤透传、姓名密文解密成明文交给序列化面脱敏。 */
     @Test
     void pageMapsRowsForCurrentRecipientAndDecryptsName() {
-        when(mapper.count(ME, true)).thenReturn(1L);
-        when(mapper.page(ME, true, 0, 20))
+        when(mapper.count(ME, false, true)).thenReturn(1L);
+        when(mapper.page(ME, false, true, 0, 20))
                 .thenReturn(
                         List.of(
                                 new NoticeMessageRow(
@@ -269,22 +269,22 @@ class NoticeInboxServiceTest {
     /** unread=true 过滤未读；不传看全部。 */
     @Test
     void pagePassesUnreadFilter() {
-        when(mapper.count(ME, true)).thenReturn(0L);
-        when(mapper.count(ME, false)).thenReturn(5L);
+        when(mapper.count(ME, false, true)).thenReturn(0L);
+        when(mapper.count(ME, false, false)).thenReturn(5L);
 
         service.page(Boolean.TRUE, 1, 20);
-        verify(mapper).page(ME, true, 0, 20);
+        verify(mapper).page(ME, false, true, 0, 20);
 
         service.page(null, 1, 20);
-        verify(mapper).page(ME, false, 0, 20);
+        verify(mapper).page(ME, false, false, 0, 20);
     }
 
     /** 未读数：本人未读条数（铃铛角标）。 */
     @Test
     void unreadCountIsScopedToCurrentUser() {
-        when(mapper.count(ME, true)).thenReturn(3L);
+        when(mapper.count(ME, false, true)).thenReturn(3L);
         assertEquals(3L, service.unreadCount());
-        verify(mapper).count(ME, true);
+        verify(mapper).count(ME, false, true);
     }
 
     // ---------------------------------------------------------------- 已读
@@ -292,18 +292,18 @@ class NoticeInboxServiceTest {
     /** 标已读：本人消息置 read_flag=1；已读的再标一次仍成功（幂等）。 */
     @Test
     void markReadOwnMessage() {
-        when(mapper.find(11L)).thenReturn(row(11L, ME, 0));
-        when(mapper.markRead(11L, ME)).thenReturn(1);
+        when(mapper.find(11L, ME, false)).thenReturn(row(11L, ME, 0));
+        when(mapper.markRead(11L, ME, false)).thenReturn(1);
 
         service.markRead(11L);
-        verify(mapper).markRead(11L, ME);
+        verify(mapper).markRead(11L, ME, false);
         verify(audit, never()).append(any());
     }
 
     @Test
     void markReadAlreadyReadIsIdempotent() {
-        when(mapper.find(11L)).thenReturn(row(11L, ME, 1));
-        when(mapper.markRead(11L, ME)).thenReturn(0);
+        when(mapper.find(11L, ME, false)).thenReturn(row(11L, ME, 1));
+        when(mapper.markRead(11L, ME, false)).thenReturn(0);
 
         service.markRead(11L);
     }
@@ -311,12 +311,13 @@ class NoticeInboxServiceTest {
     /** 越范围（40400）：别人的消息 / 不存在的消息一律 40400 不暴露存在，并写 DENIED 审计（不记标题等业务内容）。 */
     @Test
     void markReadOtherUsersOrMissingMessageGets40400AndDeniedAudit() {
-        when(mapper.find(11L)).thenReturn(row(11L, OTHER, 0));
-        when(mapper.find(12L)).thenReturn(null);
+        when(mapper.find(11L, ME, false)).thenReturn(row(11L, OTHER, 0));
+        when(mapper.find(12L, ME, false)).thenReturn(null);
 
         assertEquals(40400, assertThrows(ApiException.class, () -> service.markRead(11L)).code());
         assertEquals(40400, assertThrows(ApiException.class, () -> service.markRead(12L)).code());
-        verify(mapper, never()).markRead(anyLong(), anyLong());
+        verify(mapper, never())
+                .markRead(anyLong(), anyLong(), org.mockito.ArgumentMatchers.anyBoolean());
 
         ArgumentCaptor<AuditEntry> entry = ArgumentCaptor.forClass(AuditEntry.class);
         verify(audit, org.mockito.Mockito.times(2)).append(entry.capture());
@@ -328,9 +329,9 @@ class NoticeInboxServiceTest {
     /** 全部已读：只影响本人未读行，返回条数。 */
     @Test
     void markAllReadOnlyTouchesOwnRows() {
-        when(mapper.markAllRead(ME)).thenReturn(4);
+        when(mapper.markAllRead(ME, false)).thenReturn(4);
         assertEquals(4, service.markAllRead());
-        verify(mapper).markAllRead(ME);
+        verify(mapper).markAllRead(ME, false);
     }
 
     // ---------------------------------------------------------------- 基础设施

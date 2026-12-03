@@ -1,11 +1,18 @@
 <script lang="ts" setup>
 import type { FormSchema } from '@crdp/api';
-import type { AutoSaveTrigger } from '@crdp/form-engine';
+import type { AutoSaveTrigger, FieldMetaValue } from '@crdp/form-engine';
 import type { CategoryProgress } from '@crdp/rules';
 
 import type { CompareReportPaneReport } from '#/components/followup/compare-report-pane.vue';
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  onActivated,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useUserStore } from '@vben/stores';
@@ -24,6 +31,7 @@ import {
   Button,
   Card,
   message,
+  Modal,
   Result,
   Space,
   Spin,
@@ -32,8 +40,10 @@ import {
 
 import {
   fetchPatientBaseline,
+  fetchResearchBaseline,
   saveBaselineSection,
   saveBaselineSectionDraft,
+  setResearchBaselineLock,
 } from '#/api/core/baseline';
 import { fetchFormSchema } from '#/api/core/form';
 import { fetchPatientReports } from '#/api/core/report';
@@ -46,6 +56,7 @@ import CompareReportPane from '#/components/followup/compare-report-pane.vue';
 import ConflictBanner from '#/components/followup/conflict-banner.vue';
 import { downloadFileById } from '#/components/followup/file-download';
 import FormStatusBar from '#/components/followup/form-status-bar.vue';
+import ReasonModal from '#/components/followup/reason-modal.vue';
 import WatermarkPreview from '#/components/followup/watermark-preview.vue';
 import { useBreakpoint } from '#/reference/use-breakpoint';
 import { usePermission } from '#/reference/use-permission';
@@ -76,11 +87,30 @@ const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
 const { hasPermission } = usePermission();
-const canEdit = computed(() => hasPermission('followup:patient:edit'));
+const enrollmentId =
+  route.name === 'ResearchBaselineEdit'
+    ? String(route.params.enrollmentId ?? '')
+    : undefined;
+const canEdit = computed(() =>
+  hasPermission(
+    enrollmentId ? 'research:baseline:edit' : 'followup:patient:edit',
+  ),
+);
 const { isDesktop, isMobile } = useBreakpoint();
 const keyboardSafeBottom = useKeyboardSafeBottom();
 
-const patientId = computed(() => String(route.params.id ?? ''));
+const initialPatientId = String(route.params.id ?? '');
+const patientId = computed(() =>
+  enrollmentId ? initialPatientId : String(route.params.id ?? ''),
+);
+const researchActive = ref(true);
+const unlockOpen = ref(false);
+const canLockResearch = computed(
+  () =>
+    !!enrollmentId &&
+    researchActive.value &&
+    hasPermission('research:baseline:lock'),
+);
 
 const loading = ref(true);
 const loadFailed = ref(false);
@@ -90,7 +120,7 @@ const locked = ref(false);
 const sections = ref<Array<{ code: string; label: null | string }>>([]);
 const activeKey = ref('');
 const data = ref<Record<string, unknown>>({});
-const meta = ref<Record<string, unknown>>({});
+const meta = ref<Record<string, FieldMetaValue | undefined>>({});
 /** 上次服务器版本的 data 快照（暂存差异与 dirty 判定的基准）。 */
 const savedData = ref<Record<string, unknown>>({});
 const version = ref(0);
@@ -98,7 +128,10 @@ const showErrors = ref(false);
 const saving = ref(false);
 const renderer = ref<InstanceType<typeof FormRenderer> | null>(null);
 
-const readonly = computed(() => !canEdit.value || locked.value);
+const readonly = computed(
+  () =>
+    !canEdit.value || locked.value || loadFailed.value || !researchActive.value,
+);
 
 // ---------------------------------------------------------------- 对照报告单分屏（E16-T11 / A-ATT-019）
 
@@ -107,7 +140,9 @@ const readonly = computed(() => !canEdit.value || locked.value);
  * 锚点分类）：右侧分屏显示该报告单，对照补录基线字段；平板 / 手机改为
  * 「对照报告单」按钮全屏切换（pages.md §5.1 同款）。
  */
-const compareReportId = computed(() => compareReportIdOf(route.query));
+const compareReportId = computed(() =>
+  enrollmentId ? null : compareReportIdOf(route.query),
+);
 const compareReport = ref<CompareReportPaneReport | null>(null);
 const compareViewerOpen = ref(false);
 const watermarkViewer = useWatermarkViewer();
@@ -201,6 +236,7 @@ const recordKey = computed(() =>
     userStore.userInfo?.userId,
     patientId.value,
     activeKey.value,
+    enrollmentId,
   ),
 );
 
@@ -210,12 +246,15 @@ async function saveDraftToServer(body: {
   overwrite?: boolean;
 }) {
   try {
-    return await saveBaselineSectionDraft(
+    const result = await saveBaselineSectionDraft(
       patientId.value,
       activeKey.value,
       body,
+      enrollmentId,
     );
+    return { ...result, savedAt: result.savedAt ?? '' };
   } catch (error) {
+    await handleResearchAccessError(error);
     const detail = asDraftConflictDetail(error);
     if (detail) throw new DraftConflictError(detail);
     throw error;
@@ -223,13 +262,16 @@ async function saveDraftToServer(body: {
 }
 
 const autosave = useAutoSave({
-  enabled: computed(() => !readonly.value),
+  enabled: computed(
+    () => !readonly.value && !loading.value && !!activeKey.value,
+  ),
   getBaseVersion: () => version.value,
   getChanges: () => diffOf(),
   getSnapshot: () => ({
     baseVersion: version.value,
     data: { ...data.value },
     meta: { ...meta.value },
+    savedAt: '',
   }),
   isDirty: dirty,
   kind: 'baseline',
@@ -290,14 +332,84 @@ function applySection(
   showErrors.value = false;
 }
 
+async function offerResearchDraft() {
+  if (!enrollmentId || readonly.value || !(await autosave.hasLocalDraft()))
+    return;
+  const key = recordKey.value;
+  Modal.confirm({
+    title: '发现未提交的草稿',
+    content: '本机有一份未同步到服务器的研究基线草稿。',
+    okText: '恢复草稿',
+    cancelText: '不恢复',
+    onOk: async () => {
+      try {
+        const baseline = await refreshBaseline();
+        locked.value = baseline.lock?.locked ?? false;
+        if (key !== recordKey.value || readonly.value) return;
+        const draft = await autosave.restoreLocalDraft();
+        if (!draft || key !== recordKey.value || readonly.value) return;
+        const keys = new Set(
+          activeSchema.value?.categories[0]?.fields.map((field) => field.key),
+        );
+        data.value = Object.fromEntries(
+          Object.entries(draft.data).filter(([field]) => keys.has(field)),
+        );
+        version.value = draft.baseVersion;
+      } catch (error) {
+        await handleResearchAccessError(error);
+      }
+    },
+  });
+}
+
+async function refreshBaseline() {
+  if (!enrollmentId) return fetchPatientBaseline(patientId.value);
+  const result = await fetchResearchBaseline(patientId.value, enrollmentId);
+  researchActive.value = result.active;
+  return result.baseline;
+}
+
+async function handleResearchAccessError(error: unknown) {
+  const code = (error as { code?: number })?.code;
+  if (!enrollmentId || ![40_300, 40_301, 40_400].includes(code ?? 0)) return;
+  loadFailed.value = true;
+  await autosave.discardLocalDraft();
+  schema.value = null;
+  data.value = {};
+  savedData.value = {};
+}
+
+async function changeResearchLock(shouldLock: boolean, reason?: string) {
+  if (!enrollmentId || !canLockResearch.value) return;
+  if (shouldLock && dirty.value && !(await autosave.saveNow())) return;
+  try {
+    const result = await setResearchBaselineLock(
+      patientId.value,
+      enrollmentId,
+      { locked: shouldLock, reason },
+    );
+    locked.value = result.locked;
+    unlockOpen.value = false;
+  } catch (error) {
+    await handleResearchAccessError(error);
+    message.error(
+      (error as { message?: string })?.message || '基线锁定状态更新失败',
+    );
+  }
+}
+
 async function load() {
   loading.value = true;
   try {
-    const baseline = await fetchPatientBaseline(patientId.value);
-    schema.value = await fetchFormSchema(
-      baseline.formCode,
-      baseline.formVersion,
-    );
+    const research = enrollmentId
+      ? await fetchResearchBaseline(patientId.value, enrollmentId)
+      : null;
+    const baseline =
+      research?.baseline ?? (await fetchPatientBaseline(patientId.value));
+    researchActive.value = research?.active ?? true;
+    schema.value =
+      research?.schema ??
+      (await fetchFormSchema(baseline.formCode, baseline.formVersion));
     locked.value = baseline.lock?.locked ?? false;
     sections.value = baseline.sections.map((section) => ({
       code: section.code,
@@ -313,7 +425,9 @@ async function load() {
       return;
     }
     applySection(target.code, target);
-  } catch {
+    loadFailed.value = false;
+  } catch (error) {
+    await handleResearchAccessError(error);
     loadFailed.value = true;
   } finally {
     loading.value = false;
@@ -321,10 +435,20 @@ async function load() {
 }
 
 onMounted(() => {
-  void load();
+  void load().then(offerResearchDraft);
   // E16-T11：?compare= 报告单分屏（patientId 在路由参数，可直接取患者内清单）
   void loadCompareReport();
   window.addEventListener('keydown', handleKeydown);
+});
+
+onActivated(async () => {
+  if (!enrollmentId || !schema.value) return;
+  try {
+    const baseline = await refreshBaseline();
+    locked.value = baseline.lock?.locked ?? false;
+  } catch (error) {
+    await handleResearchAccessError(error);
+  }
 });
 
 onBeforeUnmount(() => {
@@ -334,13 +458,12 @@ onBeforeUnmount(() => {
 // ---------------------------------------------------------------- 切换分类（有改动先暂存，分节互不冲突）
 
 async function switchCategory(key: string) {
-  if (key === activeKey.value || readonly.value) return;
-  if (dirty.value) {
-    await handleSaveDraft();
-  }
-  const baseline = await fetchPatientBaseline(patientId.value).catch(
-    () => null,
-  );
+  if (key === activeKey.value || (readonly.value && !enrollmentId)) return;
+  if (!readonly.value && dirty.value && !(await handleSaveDraft())) return;
+  const baseline = await refreshBaseline().catch(async (error) => {
+    await handleResearchAccessError(error);
+    return null;
+  });
   const section = baseline?.sections.find((item) => item.code === key);
   if (!section) {
     message.error('分类不存在，请刷新后重试');
@@ -349,11 +472,18 @@ async function switchCategory(key: string) {
   applySection(key, section);
   progressItems.value = (baseline?.progress ?? []) as CategoryProgress[];
   void router.replace({ query: { ...route.query, cat: key } });
+  void offerResearchDraft();
 }
 
 watch(
   () => route.query.cat,
   (key) => {
+    if (
+      enrollmentId &&
+      (route.name !== 'ResearchBaselineEdit' ||
+        route.params.enrollmentId !== enrollmentId)
+    )
+      return;
     if (typeof key === 'string' && key !== activeKey.value && !loading.value) {
       void switchCategory(key);
     }
@@ -376,7 +506,7 @@ async function handleSaveDraft(): Promise<boolean> {
 }
 
 async function handleSave() {
-  if (readonly.value || saving.value) return;
+  if (readonly.value || saving.value || autosave.conflict.value) return;
   const result = await renderer.value?.validate();
   if (result && !result.ok) {
     showErrors.value = true;
@@ -386,32 +516,50 @@ async function handleSave() {
   }
   saving.value = true;
   try {
-    const saved = await saveBaselineSection(patientId.value, activeKey.value, {
-      baseVersion: version.value,
-      data: data.value,
-      meta: meta.value,
-    });
+    const saved = await saveBaselineSection(
+      patientId.value,
+      activeKey.value,
+      {
+        baseVersion: version.value,
+        data: data.value,
+        meta: meta.value,
+      },
+      enrollmentId,
+    );
     version.value = saved.section.version;
     savedData.value = copyFormValue(saved.section.data);
     data.value = { ...saved.section.data };
     void autosave.discardLocalDraft();
     message.success(sectionSaveSuccessText(saved.warnings.length));
     // 保存后分类进度与锁定态可能变化，静默刷新
-    const baseline = await fetchPatientBaseline(patientId.value).catch(
-      () => null,
-    );
+    const baseline = await refreshBaseline().catch(async (error) => {
+      await handleResearchAccessError(error);
+      return null;
+    });
     if (baseline) {
       progressItems.value = baseline.progress as CategoryProgress[];
       locked.value = baseline.lock?.locked ?? false;
     }
   } catch (error) {
+    await handleResearchAccessError(error);
     const body = error as { code?: number; message?: string };
     if (body?.code === 40_901) {
       message.warning(BASELINE_LOCKED_SAVE_TEXT);
       locked.value = true;
     } else if (body?.code === 40_900) {
-      message.warning(BASELINE_CONFLICT_SAVE_TEXT);
-      await load();
+      const conflict = enrollmentId ? asDraftConflictDetail(error) : null;
+      if (conflict) {
+        autosave.conflict.value = {
+          fields: conflict.diffFields.map((field) => field.label ?? field.key),
+          serverVersion: conflict.currentVersion,
+          updatedAt: conflict.updatedAt,
+          updatedBy: conflict.updatedBy ?? '',
+        };
+        autosave.status.value = 'conflict';
+      } else {
+        message.warning(BASELINE_CONFLICT_SAVE_TEXT);
+        await load();
+      }
     } else {
       message.error(body?.message || '保存失败，请稍后重试');
     }
@@ -423,6 +571,14 @@ async function handleSave() {
 // ---------------------------------------------------------------- 键盘（Enter 不提交；Ctrl/⌘+S 暂存；Ctrl/⌘+Enter 保存）
 
 function handleKeydown(event: KeyboardEvent) {
+  if (
+    enrollmentId &&
+    (route.name !== 'ResearchBaselineEdit' ||
+      route.params.enrollmentId !== enrollmentId ||
+      route.params.id !== initialPatientId)
+  )
+    return;
+
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
     event.preventDefault();
     void handleSaveDraft();
@@ -467,6 +623,19 @@ function backToDetail() {
             按分类单独保存；未填完的分类先「暂存」保留，字段修改保存后留痕（A-PAT-005）。
           </div>
         </div>
+        <Button
+          v-if="canLockResearch"
+          @click="locked ? (unlockOpen = true) : changeResearchLock(true)"
+        >
+          {{ locked ? '解锁基线' : '锁定基线' }}
+        </Button>
+        <ReasonModal
+          v-model:open="unlockOpen"
+          confirm-text="解锁"
+          label="研究基线"
+          note="解锁原因必填，将记入操作日志。"
+          @confirm="(reason) => changeResearchLock(false, reason)"
+        />
         <!-- 平板 / 手机：对照报告单改为全屏切换（桌面走右侧分屏，pages.md §5.1） -->
         <Button
           v-if="!isDesktop && compareReport"
@@ -530,7 +699,7 @@ function backToDetail() {
               ref="renderer"
               v-model="data"
               :meta="meta"
-              mode="edit"
+              :mode="readonly ? 'readonly' : 'edit'"
               :schema="activeSchema"
               :show-errors="showErrors"
               @field-blur="autosave.noteBlur()"

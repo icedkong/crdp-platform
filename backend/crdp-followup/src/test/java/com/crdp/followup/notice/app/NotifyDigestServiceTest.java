@@ -63,6 +63,7 @@ class NotifyDigestServiceTest {
     private final TencentSmsChannel sms = mock(TencentSmsChannel.class);
     private final CryptoService crypto = mock(CryptoService.class);
 
+    private final ResearchNoticeService research = mock(ResearchNoticeService.class);
     private NotifyDigestService service;
 
     @BeforeEach
@@ -71,7 +72,7 @@ class NotifyDigestServiceTest {
         Clock fixed = Clock.fixed(Instant.parse("2026-11-02T08:30:00Z"), ZoneOffset.UTC);
         service =
                 new NotifyDigestService(
-                        sendLog, rules, settings, recipients, inbox, sms, crypto, fixed);
+                        sendLog, rules, settings, recipients, inbox, sms, crypto, research, fixed);
         lenient().when(rules.find("DAILY_DIGEST")).thenReturn(Optional.empty());
         lenient()
                 .when(settings.find())
@@ -135,6 +136,53 @@ class NotifyDigestServiceTest {
         ArgumentCaptor<List<Long>> ids = ArgumentCaptor.captor();
         verify(sendLog).markQueued(ids.capture(), eq("SENT"), eq(AT_0830), eq(null));
         assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L), ids.getValue(), "全部并入行记 SENT");
+    }
+
+    @Test
+    void excludesRevokedResearchTasksFromSmsAndKeepsPersistentDigestFreeOfResearchCounts() {
+        var ordinary = queued(1, "TASK_OVERDUE");
+        var allowed =
+                new NotifySendLogRow(
+                        2L,
+                        "TASK_OVERDUE",
+                        DOCTOR,
+                        "SMS",
+                        "QUEUED",
+                        "研究随访（示例）",
+                        null,
+                        "rs-2",
+                        null,
+                        null,
+                        101L);
+        var revoked =
+                new NotifySendLogRow(
+                        3L,
+                        "TASK_OVERDUE",
+                        DOCTOR,
+                        "SMS",
+                        "QUEUED",
+                        "研究随访（示例）",
+                        null,
+                        "rs-3",
+                        null,
+                        null,
+                        102L);
+        when(sendLog.listQueuedSmsRecipients()).thenReturn(List.of(DOCTOR));
+        when(sendLog.listQueuedSms(DOCTOR)).thenReturn(List.of(ordinary, allowed, revoked));
+        when(research.openForJob()).thenReturn(true);
+        when(research.canDeliver(101L, DOCTOR, "TASK_OVERDUE")).thenReturn(true);
+
+        assertEquals(1, service.digest(AT_0830).smsSent());
+
+        ArgumentCaptor<SmsSendCommand> command = ArgumentCaptor.forClass(SmsSendCommand.class);
+        verify(sms).send(command.capture());
+        assertEquals(List.of("2"), command.getValue().params());
+        ArgumentCaptor<NoticeInboxService.Delivery> delivery =
+                ArgumentCaptor.forClass(NoticeInboxService.Delivery.class);
+        verify(inbox).deliver(delivery.capture());
+        assertTrue(delivery.getValue().summary().contains("逾期 1"));
+        verify(sendLog).markQueued(List.of(3L), "SKIPPED", null, "研究任务当前不可投递");
+        verify(sendLog).markQueued(List.of(1L, 2L), "SENT", AT_0830, null);
     }
 
     /** 短信内容不含患者信息：参数是数量，站内信汇总文案也只有数量。 */

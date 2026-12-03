@@ -122,25 +122,30 @@ public class H5UploadTokenFilter extends OncePerRequestFilter {
         if (loginRequired && !request.getRequestURI().endsWith(CONTEXT_SUFFIX)) {
             Authentication phone = SecurityContextHolder.getContext().getAuthentication();
             if (!sameTenantHospitalSession(phone, payload)) {
-                log.info("H5 上传要求手机端登录本院账号被拒 uri={}", request.getRequestURI());
+                log.info("H5 上传要求手机端登录本院账号被拒");
                 errors.write(response, 401, 40100, "请先登录本院账号后再上传");
                 return;
             }
         }
-        if (!issuer.openedModules().contains("followup")) {
+        if (!issuer.openedModules()
+                .contains(payload.research() == null ? "followup" : "research")) {
             deniedLogger.onDenied(
                     new ApiException(403, 40301, "模块未开通，请联系平台"),
                     request.getMethod(),
-                    request.getRequestURI());
+                    "/api/h5/upload/{token}");
             errors.write(response, 403, 40301, "模块未开通，请联系平台");
             return;
         }
-        if (!issuer.permissionCodes().contains(UPLOAD_PERMISSION)) {
-            log.info("H5 上传签发人权限被收回 uri={} userId={}", request.getRequestURI(), issuer.userId());
+        if (!issuer.permissionCodes()
+                .contains(
+                        payload.research() == null
+                                ? UPLOAD_PERMISSION
+                                : "research:report:upload")) {
+            log.info("H5 上传签发人权限被收回 userId={}", issuer.userId());
             deniedLogger.onDenied(
                     new ApiException(403, 40300, "没有权限"),
                     request.getMethod(),
-                    request.getRequestURI());
+                    "/api/h5/upload/{token}");
             errors.write(response, 403, 40300, "没有权限");
             return;
         }
@@ -152,7 +157,7 @@ public class H5UploadTokenFilter extends OncePerRequestFilter {
             deniedLogger.onDenied(
                     new ApiException(403, 40306, "宽限期只读，禁止写入"),
                     request.getMethod(),
-                    request.getRequestURI());
+                    "/api/h5/upload/{token}");
             errors.write(response, 403, 40306, "宽限期只读，禁止写入，请联系平台续费");
             return;
         }

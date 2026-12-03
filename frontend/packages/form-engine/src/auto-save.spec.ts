@@ -506,6 +506,7 @@ describe('asDraftConflictDetail：识别 40900 响应体', () => {
       body.data,
     );
     expect(asDraftConflictDetail({ data: body })).toEqual(body.data);
+    expect(asDraftConflictDetail(body)).toEqual(body.data);
   });
 
   it('其他错误原样返回 null', () => {

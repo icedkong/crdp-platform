@@ -13,6 +13,7 @@ import com.crdp.followup.notice.infra.mapper.NotifySendLogRow;
 import com.crdp.followup.notice.infra.mapper.NotifySettingMapper;
 import com.crdp.followup.notice.infra.mapper.NotifySettingRow;
 import com.crdp.followup.notice.infra.mapper.NotifyUserPrefMapper;
+import com.crdp.followup.notice.infra.mapper.ResearchNoticeMapper;
 import com.crdp.framework.outbox.OutboxEvent;
 import com.crdp.framework.outbox.OutboxSubscriber;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -22,6 +23,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 通知规则引擎（E09-T04 / A-NTF-001、A-NTF-004、C-NTF-001、C-NTF-004）：sys_outbox 订阅方， 验收「任务开启、逾期等事件按规则发给责任人」。
@@ -64,6 +66,9 @@ public class NotifyEventSubscriber implements OutboxSubscriber {
     private final NoticeInboxService inbox;
     private final NotifyUserPrefMapper prefs;
     private final NotifySettingMapper settings;
+    private final ResearchNoticeService research;
+    private final ResearchNoticeMapper researchTasks;
+    private final TransactionTemplate transactions;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public NotifyEventSubscriber(
@@ -72,33 +77,88 @@ public class NotifyEventSubscriber implements OutboxSubscriber {
             NotifyRecipientResolver recipients,
             NoticeInboxService inbox,
             NotifyUserPrefMapper prefs,
-            NotifySettingMapper settings) {
+            NotifySettingMapper settings,
+            ResearchNoticeService research,
+            ResearchNoticeMapper researchTasks,
+            TransactionTemplate transactions) {
         this.rules = rules;
         this.sendLog = sendLog;
         this.recipients = recipients;
         this.inbox = inbox;
         this.prefs = prefs;
         this.settings = settings;
+        this.research = research;
+        this.researchTasks = researchTasks;
+        this.transactions = transactions;
     }
 
     @Override
     public boolean supports(String eventType) {
-        return NotifyEventType.fromCode(eventType).isPresent();
+        return researchType(eventType) != null || NotifyEventType.fromCode(eventType).isPresent();
     }
 
     @Override
     public void onEvent(OutboxEvent event) {
-        NotifyEventType type =
+        NotifyEventType researchType = researchType(event.eventType());
+        if (researchType != null) {
+            Long task = parse(event.payload()).taskId();
+            if (task != null && research.openForJob()) {
+                transactions.executeWithoutResult(
+                        status -> dispatchResearch(event, researchType, task));
+            }
+            return;
+        }
+        var type =
                 NotifyEventType.fromCode(event.eventType())
                         .orElseThrow(() -> new IllegalStateException("未登记的通知事件类型"));
-        NotifyEventPayload payload = parse(event.payload());
+        dispatchEvent(event, type, parse(event.payload()), false);
+    }
+
+    private static NotifyEventType researchType(String eventType) {
+        return switch (eventType) {
+            case null -> null;
+            case ResearchNoticeService.OPENED -> NotifyEventType.TASK_OPENED;
+            case ResearchNoticeService.OVERDUE -> NotifyEventType.TASK_OVERDUE;
+            default -> null;
+        };
+    }
+
+    private void dispatchResearch(OutboxEvent event, NotifyEventType type, long task) {
+        var source = researchTasks.source(task, type.name());
+        if (source == null) return;
+        var payload =
+                new NotifyEventPayload(
+                        task,
+                        source.ownerId(),
+                        source.wardId(),
+                        source.patientId(),
+                        null,
+                        source.nodeName(),
+                        source.windowStart().toString(),
+                        source.windowEnd().toString(),
+                        null,
+                        null);
+        dispatchEvent(event, type, payload, true);
+    }
+
+    private void dispatchEvent(
+            OutboxEvent event,
+            NotifyEventType type,
+            NotifyEventPayload payload,
+            boolean researchEvent) {
         EffectiveRule rule = loadRule(type);
         if (!rule.enabled()) {
             log.debug("通知事件已停用，跳过 type={} tenantEventId={}", type, event.id());
             return;
         }
         NotifyRecipientResolver.Resolution resolution =
-                recipients.resolve(type, rule.recipients(), payload);
+                researchEvent
+                        ? recipients.resolve(
+                                type,
+                                rule.recipients(),
+                                payload,
+                                user -> research.canDeliver(payload.taskId(), user, type.name()))
+                        : recipients.resolve(type, rule.recipients(), payload);
         if (resolution.recipientIds().isEmpty()) {
             log.info(
                     "通知事件无接收人，跳过 type={} tenantEventId={} note={}",
@@ -118,7 +178,16 @@ public class NotifyEventSubscriber implements OutboxSubscriber {
                         : java.util.Set.of();
         for (long recipientId : resolution.recipientIds()) {
             for (NotifyChannel channel : rule.channels()) {
-                dispatch(type, event, payload, recipientId, channel, title, summary, smsOffUsers);
+                dispatch(
+                        type,
+                        event,
+                        payload,
+                        recipientId,
+                        channel,
+                        title,
+                        summary,
+                        smsOffUsers,
+                        researchEvent);
             }
         }
         log.info(
@@ -140,7 +209,8 @@ public class NotifyEventSubscriber implements OutboxSubscriber {
             NotifyChannel channel,
             String title,
             String summary,
-            java.util.Set<Long> smsOffUsers) {
+            java.util.Set<Long> smsOffUsers,
+            boolean researchEvent) {
         String dedupKey = event.id() + ":" + recipientId + ":" + channel.name();
         if (sendLog.countByDedupKey(dedupKey) > 0) {
             return; // 重放（至少一次语义），首投台账已在
@@ -155,10 +225,14 @@ public class NotifyEventSubscriber implements OutboxSubscriber {
                                     summary,
                                     payload.patientId(),
                                     payload.patientName(),
-                                    payload.taskId() == null ? null : "TASK",
+                                    payload.taskId() == null
+                                            ? null
+                                            : researchEvent ? "RESEARCH_TASK" : "TASK",
                                     payload.taskId(),
                                     dedupKey));
-            sendLog.insert(
+            logDelivery(
+                    payload,
+                    researchEvent,
                     new NotifySendLogRow(
                             null,
                             type.name(),
@@ -176,7 +250,9 @@ public class NotifyEventSubscriber implements OutboxSubscriber {
         // 模板参数（待办数量等）由汇总作业发送时按当日待办统计生成，短信不含患者信息（A-NTF-003）。
         // 本人已关闭该事件短信（A-NTF-007）→ 记 SKIPPED，不并入汇总；站内信不受影响。
         boolean offByPref = smsOffUsers.contains(recipientId);
-        sendLog.insert(
+        logDelivery(
+                payload,
+                researchEvent,
                 new NotifySendLogRow(
                         null,
                         type.name(),
@@ -188,6 +264,12 @@ public class NotifyEventSubscriber implements OutboxSubscriber {
                         dedupKey,
                         null,
                         null));
+    }
+
+    private void logDelivery(
+            NotifyEventPayload payload, boolean researchEvent, NotifySendLogRow row) {
+        if (researchEvent) sendLog.insertResearch(row, payload.taskId());
+        else sendLog.insert(row);
     }
 
     /** 该事件的个人短信关闭是否被尊重：逾期类（TASK_OVERDUE）须租户设置允许（投递时兜底）。 */

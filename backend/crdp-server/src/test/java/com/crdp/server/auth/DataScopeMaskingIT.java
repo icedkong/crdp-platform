@@ -254,9 +254,13 @@ class DataScopeMaskingIT {
         assertEquals(FULLY_MASKED_JSON, serialized(principal));
     }
 
-    /** 「任务负责人 = 本人」分支（任务表 fu_task）。@param alias 受控表语句里患者表的别名 */
+    /**
+     * 「任务负责人 = 本人」分支：任务取 fu_legacy_task 视图，研究任务不在其中——研究数据另按项目成员与院内范围共同决定（RS-04）。
+     *
+     * @param alias 受控表语句里患者表的别名
+     */
     private static String assignedPatient(String alias, long userId) {
-        return "EXISTS (SELECT 1 FROM fu_task crdp_owned_task"
+        return "EXISTS (SELECT 1 FROM fu_legacy_task crdp_owned_task"
                 + " WHERE crdp_owned_task.patient_id = "
                 + alias
                 + ".id AND crdp_owned_task.assignee_id = "
@@ -318,7 +322,8 @@ class DataScopeMaskingIT {
     }
 
     /**
-     * 类型 RESEARCH_PROJECT（研究项目扩展，PLT-PERM-008）：rct 模块未落地、扩展点空实现 → 空范围恒假条件（ 默认拒绝，不放宽任何数据）；输出默认脱敏。
+     * 类型 RESEARCH_PROJECT（研究项目扩展，PLT-PERM-008；已停止提供勾选，ADR 0010，扩展点保留给 rct）：存量角色带该类型登录时 rct
+     * 模块未落地、扩展点空实现 → 空范围恒假条件（默认拒绝，不放宽任何数据）；输出默认脱敏。
      */
     @Test
     void researchProjectScopeStaysEmptyAndMasks() throws Exception {
@@ -395,7 +400,16 @@ class DataScopeMaskingIT {
                         });
         runInTenant(
                 () -> {
-                    roleAdmin.updateScope(roleId, new ScopeSave(scopeTypes, customDeptIds));
+                    if (scopeTypes.equals(List.of("RESEARCH_PROJECT"))) {
+                        // 该类型已停止提供保存（ADR 0010）。这里模拟存量角色上残留的配置，直接写范围行，
+                        // 验证的仍是登录装配：空实现下不放宽任何数据
+                        jdbc.update(
+                                "INSERT INTO sys_role_scope (role_id, scope_type) VALUES (?, ?)",
+                                roleId,
+                                "RESEARCH_PROJECT");
+                    } else {
+                        roleAdmin.updateScope(roleId, new ScopeSave(scopeTypes, customDeptIds));
+                    }
                     if (!fieldPolicies.isEmpty()) {
                         roleAdmin.updateFieldPolicies(roleId, fieldPolicies);
                     }

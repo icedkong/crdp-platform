@@ -88,3 +88,19 @@ export function getFileDownloadUrl(fileId: number | string) {
     {},
   );
 }
+
+/** 研究附件短链要求同一登录会话，且仅请求应用内固定取流路径。 */
+export async function getResearchDownloadBlob(url: string): Promise<Blob> {
+  if (
+    !/^\/api\/hospital\/files\/download\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(
+      url,
+    )
+  )
+    throw new Error('下载地址无效');
+  const response = await requestClient.get<{ data: Blob }>(url, {
+    responseType: 'blob',
+    responseReturn: 'raw',
+  });
+  if (!(response.data instanceof Blob)) throw new Error('下载内容无效');
+  return response.data;
+}

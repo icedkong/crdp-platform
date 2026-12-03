@@ -34,7 +34,8 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
                     "/api/h5/upload/",
                     "/api/hospital/files/preview/",
                     "/api/hospital/files/download/",
-                    "/api/hospital/followup/upload-tokens/");
+                    "/api/hospital/followup/upload-tokens/",
+                    "/api/hospital/research/upload-tokens/");
 
     @Override
     protected void doFilterInternal(
@@ -55,7 +56,7 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
     }
 
     /** 把已知令牌段替换为「前 8 位 + …」，其余路径原样保留（含被拒请求路径）。 不认识的路由不动——宁可少掩也不猜错段把业务 ID 打花。 */
-    static String maskTokens(String uri) {
+    public static String maskTokens(String uri) {
         if (uri == null || uri.isEmpty()) {
             return uri;
         }

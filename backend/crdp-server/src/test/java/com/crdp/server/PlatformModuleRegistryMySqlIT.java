@@ -24,7 +24,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
- * E05-T04 端到端（验收：只登记「随访」模块，启动时同步）：应用启动（含平台库 Flyway）后 plt_module 的 followup 行已带功能 /
+ * E05-T04 端到端（启动时同步随访及科研模块）：应用启动（含平台库 Flyway）后 plt_module 的 followup 行已带功能 /
  * 迁移版本与同步时间，plt_module_version 有版本记录；平台端查看目录（含菜单、权限码、配置项、版本 历史）、手动同步幂等、维护展示信息与上下架（写 MODULE_UPDATE
  * 审计、基础模块不可下架）、无编辑权限 40300。 门控 CRDP_IT_MYSQL_PORT（docker compose 的 MySQL 与 Redis），自建自清（followup
  * 展示信息复原、IT 账号与审计清除）。
@@ -125,14 +125,7 @@ class PlatformModuleRegistryMySqlIT {
                                 + " FROM plt_module WHERE code = 'followup'");
         assertEquals("0.1.0", row.get("feature_version"));
         assertEquals(
-                "147",
-                row.get("migration_version").toString(),
-                "迁移版本取 db/tenant/followup 最大脚本版本 V147（OQR-08 扫描重试进度；V1–V99 已用尽种子（V100–V137）以下号段，V138 起主迁移高于种子版本，全新种子库按版本序在种子后执行——V138 的菜单授予正依赖种子 V100 的 TENANT_ADMIN 角色）；此前 V138（E21-T16 / C-SCAN-009 待归档区）、V99（E21-T12 / C-FU-025 远程监测记录功能开关）；"
-                        + "此前 V98 修正医院 C 上限/下限频率硬规则 op 契约（E21-T24）、V94 医院 C 报告单类型与程控映射预置（E23-T21）、V93 fu_enrollment.last_visit_date（E21-T07 ERI 循环滚动基准）、V92 参数趋势功能开关 param_trend、"
-                        + " V91 医院 C 字段字典与两套计划、V88 switch_reason /"
-                        + " eri_since / doctor_next_date、V87 fu_record 软删除列与器械维度"
-                        + " implant_id、V86 器械→计划映射 fu_plan_mapping、V85 补录进度卡片目录行、"
-                        + " V84 pt_visit_no_seq、V83 pt_implant.note、V82 C 对比标红预置");
+                "152", row.get("migration_version").toString(), "迁移版本取随访目录最新版本 V152（研究任务通知关联）");
         assertEquals("base", row.get("depends_on"));
         assertNotNull(row.get("synced_at"), "启动同步应刷新 synced_at");
         assertEquals("ON", row.get("status"), "注册后默认上架");
@@ -143,12 +136,12 @@ class PlatformModuleRegistryMySqlIT {
                                 + " plt_module_version WHERE module_code = 'followup'"
                                 + " ORDER BY id DESC LIMIT 1");
         assertEquals("0.1.0", version.get("feature_version"));
-        assertEquals("147", version.get("migration_version").toString());
+        assertEquals("152", version.get("migration_version").toString());
         assertTrue(
                 String.valueOf(version.get("change_note")).contains("随访"),
                 "版本记录含变更说明：" + version.get("change_note"));
 
-        // 只登记随访：rct 等后续模块不出现在目录
+        // rct 等后续模块不出现在目录
         Integer rct =
                 platform.queryForObject(
                         "SELECT COUNT(*) FROM plt_module WHERE code = 'rct'", Integer.class);
@@ -227,7 +220,8 @@ class PlatformModuleRegistryMySqlIT {
         assertEquals(0, code(synced), () -> String.valueOf(synced));
         List<Map<String, Object>> outcomes =
                 (List<Map<String, Object>>) ((Map<?, ?>) synced.get("data")).get("outcomes");
-        assertEquals(1, outcomes.size(), "验收：只登记随访一个模块");
+        assertEquals(2, outcomes.size());
+        assertEquals("research", outcomes.get(1).get("code"));
         assertEquals("followup", outcomes.get(0).get("code"));
         assertEquals("UNCHANGED", outcomes.get(0).get("action"), "重复同步不产生新版本记录");
 

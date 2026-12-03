@@ -52,7 +52,16 @@ class NotifyEventSubscriberTest {
     private final NotifySettingMapper settings = mock(NotifySettingMapper.class);
 
     private final NotifyEventSubscriber subscriber =
-            new NotifyEventSubscriber(rules, sendLog, recipientResolver, inbox, prefs, settings);
+            new NotifyEventSubscriber(
+                    rules,
+                    sendLog,
+                    recipientResolver,
+                    inbox,
+                    prefs,
+                    settings,
+                    mock(ResearchNoticeService.class),
+                    mock(com.crdp.followup.notice.infra.mapper.ResearchNoticeMapper.class),
+                    mock(org.springframework.transaction.support.TransactionTemplate.class));
 
     @BeforeEach
     void commonStubs() {

@@ -141,4 +141,14 @@ public class SysFileRow {
     public void setUploaderId(long uploaderId) {
         this.uploaderId = uploaderId;
     }
+
+    private Long researchEnrollmentId;
+
+    public Long getResearchEnrollmentId() {
+        return researchEnrollmentId;
+    }
+
+    public void setResearchEnrollmentId(Long id) {
+        researchEnrollmentId = id;
+    }
 }

@@ -15,8 +15,11 @@ import { responsiveRouteNames } from '#/router/responsive-routes';
  */
 export async function getAllMenusApi() {
   const nodes = await requestClient.get<MenuNode[]>(apiPath('/menus'));
-  return menuNodesToRoutes(
+  const routes = menuNodesToRoutes(
     nodes,
     responsiveRouteNames,
   ) as RouteRecordStringComponent[];
+  const research = routes.find((route) => route.name === 'ResearchProjects');
+  if (research?.meta) research.meta.fullPathKey = false;
+  return routes;
 }

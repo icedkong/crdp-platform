@@ -18,7 +18,7 @@ class DataScopeGuardTest {
     }
 
     private static String assigned(String patientAlias) {
-        return "EXISTS (SELECT 1 FROM fu_task crdp_owned_task WHERE crdp_owned_task.patient_id = "
+        return "EXISTS (SELECT 1 FROM fu_legacy_task crdp_owned_task WHERE crdp_owned_task.patient_id = "
                 + patientAlias
                 + ".id AND crdp_owned_task.assignee_id = 5)";
     }

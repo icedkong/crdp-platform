@@ -37,6 +37,7 @@ export interface FileDownloadGrant {
   format: string;
   mime: string;
   originalName: string;
+  sessionRequired?: boolean;
   sizeBytes: number;
   /** 签名下载路径（相对路径，拼 API 基地址后 window.location 打开）。 */
   url: string;

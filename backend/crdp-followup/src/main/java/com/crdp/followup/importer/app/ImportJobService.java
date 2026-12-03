@@ -451,7 +451,7 @@ public class ImportJobService {
 
     // ---------------------------------------------------------------- 共用
 
-    private void requireFeatureEnabled() {
+    public void requireFeatureEnabled() {
         Boolean enabled = features.findEnabled(FEATURE_WIDE_IMPORT);
         if (Boolean.FALSE.equals(enabled)) {
             throw new ApiException(403, 40301, "历史数据导入功能未启用");

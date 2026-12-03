@@ -12,6 +12,8 @@
 | `requirements/hospital-c-spec.md` | 医院 C 需求规格 V0.1（C-*）；附录 A 字段字典 97 个字段 | C 业务（起搏器、程控、纸质资料） |
 | `tasks/tasks.md` | 里程碑、执行说明、各里程碑任务表 | 选任务 |
 | `tasks/tasks.csv` | 277 个任务：编号、标题、类型、人天、依赖、关联需求、冲刺 / 周、验收 | 选任务、查依赖 |
+| `tasks/research-development-plan.md` | 科研 SaaS 改造开发任务 RS-01～37 与合并前修复 F1～F9、2026-12-02 方向定稿、依赖、试点用例和放行条件 | 按任务开发与验收 |
+| `tasks/research-pilot.md` | 多租户科研管理平台改造方案：研究入组、配置包、扩展功能（随平台发版 + 功能开关 + 三处研究流程扩展点）、存量迁移与分期验收 | 评审科研 SaaS 改造或接入新医院 |
 | `tasks/oq-resolution-plan.md` | 2026-11-18 OQ 决议补充执行清单、依赖与验收；不改原 277 项排期 | 落实 OQ 整改 |
 | `design/design-system.md` | 设计规范：令牌、布局、表格、表单、弹窗、脱敏、水印、响应式、自动保存、文案 | 任何前端任务 |
 | `design/tokens.ts` | 设计令牌（AntD 主题 + 自定义），前端直接引用 | 前端主题、样式 |
@@ -74,6 +76,8 @@
 | `reviews/oqr-09-auto-enroll-switch.md` | OQR-09 自动入组开关、显式传参、版本与登记回归 | 查看 OQ-88 实现与代码整改收尾 |
 | `ops/file-scan-safety.md` | 生产扫描配置、补扫只读进度与异常文件授权处置 | OQR-08 操作与 OQR-10 验收 |
 | `adr/0008-server-watermark-preview.md` | 服务器烧录水印、鉴权内存预览与隔离渲染决策 | 维护文件预览 |
+| `adr/0009-research-enrollment-ownership.md` | 项目、研究入组与计划入组：数据归属与事务、兼容和切换、研究任务 / 记录 / 报告的隔离 | 改研究入组、任务排期或基表结构前 |
+| `adr/0010-requirement-delivery-config-switch-extension.md` | 新需求的交付方式：配置、功能开关与研究流程扩展点，以及对既有决定的修订 | 接新医院、加功能开关或扩展点前 |
 | `ops/preview-renderer.md` | 隔离转换构建 / 安装草稿、资源上限及生产放行证据 | OQR-07 部署与 OQR-10 验收 |
 | `ops/import-active-jobs.md` | V140 逐租户迁移前检查、存量冲突与异常作业处置；只读 SQL 在 deploy/checks/ | 发布导入互斥约束前 |
 | `adr/` | 仓库已有架构决定（如 M0 骨架） | 改架构前 |

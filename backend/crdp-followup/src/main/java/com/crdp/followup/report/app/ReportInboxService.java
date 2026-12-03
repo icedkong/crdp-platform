@@ -140,7 +140,9 @@ public class ReportInboxService {
         List<String> names = new ArrayList<>();
         for (Long fileId : fileIds) {
             SysFileRow file = files.find(fileId);
-            if (file == null || "DELETED".equals(file.getStatus())) {
+            if (file == null
+                    || file.getResearchEnrollmentId() != null
+                    || "DELETED".equals(file.getStatus())) {
                 throw new ApiException(404, 40400, "附件文件不存在或已删除");
             }
             if (!"PENDING".equals(file.getStatus())) {

@@ -95,6 +95,14 @@ describe('baselineReasonError（解锁原因必填）', () => {
 });
 
 describe('baselineDraftRecordKey', () => {
+  it('同患者同分类在不同研究入组中使用不同草稿键', () => {
+    const first = baselineDraftRecordKey('demoa', 9, '101', 'case', '1');
+    const second = baselineDraftRecordKey('demoa', 9, '101', 'case', '2');
+    expect(first).toBe('demoa:9:research-baseline:101:1:case');
+    expect(first).not.toBe(second);
+    expect(first).not.toBe(baselineDraftRecordKey('demoa', 9, '101', 'case'));
+  });
+
   it('kind=baseline 且键含患者 + 分类（与随访记录草稿互不冲突）', () => {
     expect(baselineDraftRecordKey('demoa', 9, '101', 'case')).toBe(
       'demoa:9:baseline:101:case',

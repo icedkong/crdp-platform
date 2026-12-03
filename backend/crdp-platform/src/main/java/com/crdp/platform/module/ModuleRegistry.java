@@ -12,7 +12,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
 
 /**
- * 本发行版随包登记的模块清单（PLT-MOD-002 / E05-T04 验收：只登记「随访」模块）。
+ * 本发行版随包登记的模块清单（PLT-MOD-002 / E05-T04 验收：随访与科研项目模块）。
  *
  * <p>平台基础（base）是底座、必选，作为种子数据存在，不在代码登记清单里；RCT（rct）等为后续模块，首期不登记 （platform-spec §3）。新增模块 =
  * 在这里加定义并随发版注册，不是在平台端页面新建。
@@ -39,7 +39,17 @@ public class ModuleRegistry {
                                             "defaultNotifyChannel",
                                             "随访默认渠道",
                                             "站内信",
-                                            "任务通知的默认渠道；租户级取值在开通模块时初始化（PLT-MOD-008）"))));
+                                            "任务通知的默认渠道；租户级取值在开通模块时初始化（PLT-MOD-008）"))),
+                    new ModuleDefinition(
+                            "research",
+                            "科研项目",
+                            "研究项目及其成员管理",
+                            false,
+                            "0.1.0",
+                            "科研项目建项和首位负责人授权",
+                            List.of("followup"),
+                            "db/tenant/research",
+                            List.of()));
 
     public List<ModuleDefinition> definitions() {
         return MODULES;

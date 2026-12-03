@@ -66,8 +66,14 @@ public class FileDownloadSigner {
 
     /** 给「租户 + 文件 + 到期时间」签一个链接（到期由调用方按 ≤ 5 分钟的口径计算）。 */
     public String sign(long tenantId, String tenantCode, long fileId, Instant expiresAt) {
+        return sign(tenantId, tenantCode, fileId, expiresAt, null);
+    }
+
+    public String sign(
+            long tenantId, String tenantCode, long fileId, Instant expiresAt, String sessionId) {
+
         String payload =
-                VERSION
+                (sessionId == null ? VERSION : "v2")
                         + "|"
                         + tenantId
                         + "|"
@@ -75,7 +81,8 @@ public class FileDownloadSigner {
                         + "|"
                         + fileId
                         + "|"
-                        + expiresAt.getEpochSecond();
+                        + expiresAt.getEpochSecond()
+                        + (sessionId == null ? "" : "|" + sessionId);
         byte[] sig = mac().doFinal(payload.getBytes(StandardCharsets.UTF_8));
         return Base64.getUrlEncoder()
                         .withoutPadding()
@@ -117,7 +124,10 @@ public class FileDownloadSigner {
         }
         String payload = new String(payloadBytes, StandardCharsets.UTF_8);
         String[] parts = payload.split("\\|", -1);
-        if (parts.length != 5 || !VERSION.equals(parts[0]) || parts[2].isBlank()) {
+        boolean research =
+                parts.length == 6 && "v2".equals(parts[0]) && parts[5].matches(SEGMENT_PATTERN);
+        boolean legacy = parts.length == 5 && VERSION.equals(parts[0]);
+        if ((!research && !legacy) || parts[2].isBlank()) {
             log.warn("下载链接负载结构不合法，按无效处理 payloadLength={}", payload.length());
             return Optional.empty();
         }
@@ -134,7 +144,8 @@ public class FileDownloadSigner {
         if (now.getEpochSecond() >= expiresAt) {
             return Optional.empty();
         }
-        return Optional.of(new Grant(tenantId, parts[2], fileId, expiresAt));
+        return Optional.of(
+                new Grant(tenantId, parts[2], fileId, expiresAt, research ? parts[5] : null));
     }
 
     /** 每次签名 / 验签用独立 Mac（Mac 非线程安全，clone 模板）。 */
@@ -148,5 +159,10 @@ public class FileDownloadSigner {
     }
 
     /** 链接携带的定位信息：取流口凭它恢复租户上下文并定位文件（与预览令牌同一口径）。 */
-    public record Grant(long tenantId, String tenantCode, long fileId, long expiresAtEpochSecond) {}
+    public record Grant(
+            long tenantId,
+            String tenantCode,
+            long fileId,
+            long expiresAtEpochSecond,
+            String sessionId) {}
 }

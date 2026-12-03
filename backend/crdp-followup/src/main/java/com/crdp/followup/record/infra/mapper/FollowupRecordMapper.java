@@ -11,10 +11,10 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 /**
- * fu_record 读写（E15-T07 / A-FU-014、C-FU-013；OQ-83① 载体迁移后的随访记录业务表）。
+ * fu_legacy_record 读写（E15-T07 / A-FU-014、C-FU-013；OQ-83① 载体迁移后的随访记录业务表）。
  *
- * <p>fu_record 在 {@code ControlledTables}：语句带 {@code @DataScope(resource = "patient")} 由拦截器按 {@code
- * patient_id} EXISTS 锚点出行（越范围返回 null / 空列表，AGENTS §5.2）；data / data_meta 为 JSON 文本，
+ * <p>fu_legacy_record 在 {@code ControlledTables}：语句带 {@code @DataScope(resource = "patient")} 由拦截器按
+ * {@code patient_id} EXISTS 锚点出行（越范围返回 null / 空列表，AGENTS §5.2）；data / data_meta 为 JSON 文本，
  * 应用层解析。写入闸门与版本口径经 {@link com.crdp.form.record.app.FormService}（writeGateData / validateForSubmit /
  * stripHiddenFields），本 mapper 只做持久化。
  *
@@ -30,7 +30,7 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface FollowupRecordMapper {
 
-    /** fu_record 行。 */
+    /** fu_legacy_record 行。 */
     record RecordRowRaw(
             long id,
             long patientId,
@@ -60,14 +60,14 @@ public interface FollowupRecordMapper {
                    status, version, data, data_meta AS dataMeta,
                    created_by AS createdBy, created_at AS createdAt,
                    updated_by AS updatedBy, updated_at AS updatedAt, first_submitted_at AS firstSubmittedAt
-            FROM fu_record WHERE id = #{id} AND deleted = 0
+            FROM fu_legacy_record WHERE id = #{id} AND deleted = 0
             """)
     RecordRowRaw findRecord(@Param("id") long id);
 
     /** 新建 DRAFT 记录（template_version 创建时固化 = 当时发布版；implant_id 按随访日期解析，开关关闭为 NULL）。 */
     @Insert(
             """
-            INSERT INTO fu_record (patient_id, task_id, source, visit_date, implant_id, form_code,
+            INSERT INTO fu_legacy_record (patient_id, task_id, source, visit_date, implant_id, form_code,
                                    template_version, status, version, data, data_meta, created_by)
             VALUES (#{patientId}, #{taskId}, #{source}, #{visitDate}, #{implantId}, #{formCode},
                     #{templateVersion}, 'DRAFT', 0, #{data}, #{dataMeta}, #{createdBy})
@@ -78,7 +78,7 @@ public interface FollowupRecordMapper {
     /** 自动保存草稿（乐观锁：baseVersion 不匹配 0 行，服务层区分 40400 / 40900；已提交守卫在下方 submit 的同款条件里）。 */
     @Update(
             """
-            UPDATE fu_record
+            UPDATE fu_legacy_record
             SET data = #{data}, version = version + 1, updated_by = #{updatedBy}
             WHERE id = #{id} AND version = #{baseVersion} AND status = 'DRAFT' AND deleted = 0
             """)
@@ -91,7 +91,7 @@ public interface FollowupRecordMapper {
     /** 提交（DRAFT → SUBMITTED 并 version + 1；并发已提交 / 版本前进 0 行，服务层区分 40901 与 40900）。 */
     @Update(
             """
-            UPDATE fu_record
+            UPDATE fu_legacy_record
             SET data = #{data}, data_meta = #{dataMeta}, version = version + 1,
                 first_submitted_at = COALESCE(first_submitted_at, CURRENT_TIMESTAMP(3)), status = 'SUBMITTED', implant_id = #{implantId}, updated_by = #{updatedBy}
             WHERE id = #{id} AND version = #{baseVersion} AND status = 'DRAFT' AND deleted = 0
@@ -110,7 +110,7 @@ public interface FollowupRecordMapper {
      */
     @Update(
             """
-            UPDATE fu_record
+            UPDATE fu_legacy_record
             SET data = #{data}, data_meta = #{dataMeta}, version = version + 1, updated_by = #{updatedBy}
             WHERE id = #{id} AND version = #{baseVersion} AND status = 'SUBMITTED' AND deleted = 0
             """)
@@ -124,7 +124,7 @@ public interface FollowupRecordMapper {
     /** 软删除（E21-T11 / C-FU-026）：置 deleted / 原因 / 删除人 / 时间，数据长期保留；已删 0 行（服务层 40400）。 */
     @Update(
             """
-            UPDATE fu_record
+            UPDATE fu_legacy_record
             SET deleted = 1, delete_reason = #{reason}, deleted_by = #{deletedBy},
                 deleted_at = CURRENT_TIMESTAMP(3), updated_by = #{deletedBy}
             WHERE id = #{id} AND deleted = 0
@@ -135,7 +135,7 @@ public interface FollowupRecordMapper {
             @Param("deletedBy") long deletedBy);
 
     /** 删除记录后断开任务链接（任务终态不动：删除不重开任务，重录走补录 / 计划外入口）。 */
-    @Update("UPDATE fu_task SET record_id = NULL WHERE record_id = #{recordId}")
+    @Update("UPDATE fu_legacy_task SET record_id = NULL WHERE record_id = #{recordId}")
     int clearTaskRecordLink(@Param("recordId") long recordId);
 
     /**
@@ -144,7 +144,7 @@ public interface FollowupRecordMapper {
      */
     @Update(
             """
-            UPDATE fu_record
+            UPDATE fu_legacy_record
             SET data = #{data}, version = version + 1, updated_by = #{updatedBy}
             WHERE id = #{id} AND version = #{baseVersion} AND deleted = 0
             """)
@@ -164,7 +164,7 @@ public interface FollowupRecordMapper {
                    status, version, data, data_meta AS dataMeta,
                    created_by AS createdBy, created_at AS createdAt,
                    updated_by AS updatedBy, updated_at AS updatedAt, first_submitted_at AS firstSubmittedAt
-            FROM fu_record
+            FROM fu_legacy_record
             WHERE patient_id = #{patientId} AND task_id IS NULL AND deleted = 0
             ORDER BY visit_date ASC, id ASC
             """)
@@ -188,7 +188,7 @@ public interface FollowupRecordMapper {
               SELECT r.patient_id AS patientId, JSON_LENGTH(r.highlight) AS hitCount,
                      ROW_NUMBER() OVER (PARTITION BY r.patient_id
                                         ORDER BY r.visit_date IS NULL, r.visit_date DESC, r.id DESC) AS rn
-              FROM fu_record r
+              FROM fu_legacy_record r
               WHERE r.status = 'SUBMITTED' AND r.deleted = 0
                 AND r.patient_id IN
                 <foreach collection="patientIds" item="item" open="(" separator="," close=")">#{item}</foreach>
@@ -206,7 +206,7 @@ public interface FollowupRecordMapper {
     @Select(
             """
             SELECT id, JSON_LENGTH(highlight) AS hitCount
-            FROM fu_record
+            FROM fu_legacy_record
             WHERE patient_id = #{patientId} AND deleted = 0 AND highlight IS NOT NULL
             """)
     List<RecordHighlightRow> findHighlightCountsByPatient(@Param("patientId") long patientId);
@@ -233,7 +233,7 @@ public interface FollowupRecordMapper {
             SELECT id, task_id AS taskId, source, visit_date AS visitDate,
                    form_code AS formCode, template_version AS templateVersion,
                    status, data, sequence_no AS sequenceNo
-            FROM fu_record
+            FROM fu_legacy_record
             WHERE patient_id = #{patientId} AND deleted = 0
             ORDER BY visit_date ASC, id ASC
             """)
@@ -241,7 +241,7 @@ public interface FollowupRecordMapper {
 
     /** 单条记录的落库随访序号（E21-T09 / C-FU-018 详情读侧：开关开启的已提交记录优先落库值； 未编号 / 越范围 / 已软删 null——回落派生预演由调用方处理）。 */
     @com.crdp.framework.datascope.DataScope(resource = "patient")
-    @Select("SELECT sequence_no FROM fu_record WHERE id = #{id} AND deleted = 0")
+    @Select("SELECT sequence_no FROM fu_legacy_record WHERE id = #{id} AND deleted = 0")
     Integer findRecordSequenceNo(@Param("id") long id);
 
     /**
@@ -253,7 +253,8 @@ public interface FollowupRecordMapper {
             reason =
                     "随访序号自动重排（E21-T09 / C-FU-018）只写派生列 sequence_no：不触碰业务列与 version；"
                             + "触发入口（记录提交 / 修改 / 删除）已对患者做过数据范围校验（40400）")
-    @Update("UPDATE fu_record SET sequence_no = #{sequenceNo} WHERE id = #{id} AND deleted = 0")
+    @Update(
+            "UPDATE fu_legacy_record SET sequence_no = #{sequenceNo} WHERE id = #{id} AND deleted = 0")
     int updateSequenceNo(@Param("id") long id, @Param("sequenceNo") Integer sequenceNo);
 
     /** 患者随访编号（C-PAT-003 / E21-T10；A / B 租户与历史患者未生成时 null）。 */
@@ -284,7 +285,7 @@ public interface FollowupRecordMapper {
     @Select(
             """
             SELECT n.form_code
-            FROM fu_enrollment e
+            FROM fu_legacy_enrollment e
             JOIN pt_patient pt ON pt.id = e.patient_id AND pt.deleted = 0
             JOIN fu_plan_node n ON n.plan_id = e.plan_id
             WHERE e.patient_id = #{patientId} AND e.status = 'ACTIVE'

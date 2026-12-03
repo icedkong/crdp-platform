@@ -17,7 +17,7 @@ import org.apache.ibatis.annotations.Update;
  * 可按批回滚」）。
  *
  * <p>批次：一行 = 约 200 名患者（一个事务一批，失败批次可单独重试）；写数清单记录本导入写下的实体（类型 + id + 患者是否本导入新建），
- * 回滚按它反查删除。导入年度记录（fu_record 锚点列 V73）与患者主档列更新也在这里——历史导入按规格绕过录入侧写入闸门
+ * 回滚按它反查删除。导入年度记录（fu_legacy_record 锚点列 V73）与患者主档列更新也在这里——历史导入按规格绕过录入侧写入闸门
  * （必填空仅警告、不受窗口限制，A-PAT-018），不复用各子域面向录入流程的语句。
  *
  * <p>查询受控表的语句带 {@code @IgnoreScope}：提交在异步线程执行（用户会话不随租户上下文复制），「只能导入本人可见病区」 按确认时冻结的
@@ -367,7 +367,8 @@ public interface ImportCommitMapper {
             @Param("legacyNo") String legacyNo,
             @Param("updatedBy") long updatedBy);
 
-    // ---------------------------------------------------------------- 导入年度记录（fu_record 锚点列 V73）
+    // ---------------------------------------------------------------- 导入年度记录（fu_legacy_record 锚点列
+    // V73）
 
     /** 导入年度记录插入行（HIST_IMPORT 有数据年度 / HIST_MISSED 窗口已结束无数据年度，Q06）。 */
     class ImportedRecordInsert {
@@ -514,7 +515,7 @@ public interface ImportCommitMapper {
     @Select(
             """
             SELECT id, source, status, version, visit_date AS visitDate, data, data_meta AS dataMeta
-            FROM fu_record
+            FROM fu_legacy_record
             WHERE patient_id = #{patientId} AND followup_year = #{year}
               AND source IN ('HIST_IMPORT', 'HIST_MISSED')
             ORDER BY id LIMIT 1
@@ -524,7 +525,7 @@ public interface ImportCommitMapper {
 
     @Insert(
             """
-            INSERT INTO fu_record (patient_id, enrollment_id, node_id, occurrence, followup_year,
+            INSERT INTO fu_legacy_record (patient_id, enrollment_id, node_id, occurrence, followup_year,
                                    plan_date, window_start, window_end, task_id, source, visit_date,
                                    form_code, template_version, status, version, data, data_meta, created_by, first_submitted_at)
             VALUES (#{patientId}, #{enrollmentId}, #{nodeId}, #{occurrence}, #{followupYear},
@@ -538,7 +539,7 @@ public interface ImportCommitMapper {
     /** 重新导入更新年度记录（历史未随访年度补了数据 → 升级为 HIST_IMPORT + SUBMITTED；version 前进留乐观锁口径）。 */
     @Update(
             """
-            UPDATE fu_record
+            UPDATE fu_legacy_record
             SET first_submitted_at = CASE
                     WHEN status = 'DRAFT' AND #{status} = 'SUBMITTED' THEN COALESCE(first_submitted_at, CURRENT_TIMESTAMP(3))
                     ELSE first_submitted_at END,
@@ -563,13 +564,14 @@ public interface ImportCommitMapper {
      * 入组行。删除在回滚事务内按写入逆序执行（记录 → 联系方式 → 入组 → 分节 → 患者）。
      */
 
-    @Delete("DELETE FROM fu_record WHERE id = #{id} AND source IN ('HIST_IMPORT', 'HIST_MISSED')")
+    @Delete(
+            "DELETE FROM fu_legacy_record WHERE id = #{id} AND source IN ('HIST_IMPORT', 'HIST_MISSED')")
     int deleteImportedRecord(@Param("id") long id);
 
     @Delete("DELETE FROM pt_contact WHERE id = #{id} AND source = 'IMPORT'")
     int deleteImportedContact(@Param("id") long id);
 
-    @Delete("DELETE FROM fu_enrollment WHERE id = #{id}")
+    @Delete("DELETE FROM fu_legacy_enrollment WHERE id = #{id}")
     int deleteEnrollment(@Param("id") long id);
 
     @Delete("DELETE FROM pt_baseline_section WHERE id = #{id}")

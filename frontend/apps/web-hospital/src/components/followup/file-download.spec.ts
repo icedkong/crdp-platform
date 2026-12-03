@@ -5,15 +5,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { downloadFileById } from './file-download';
 
 const getFileDownloadUrl = vi.fn();
+const getResearchDownloadBlob = vi.fn();
 
 vi.mock('#/api/core/file', () => ({
   getFileDownloadUrl: (...args: unknown[]) => getFileDownloadUrl(...args),
+  getResearchDownloadBlob: (...args: unknown[]) =>
+    getResearchDownloadBlob(...args),
 }));
 
 const assign = vi.fn();
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('e16-t06 downloadFileById', () => {
@@ -31,6 +37,31 @@ describe('e16-t06 downloadFileById', () => {
     );
     expect(ok).toBe(true);
     vi.unstubAllGlobals();
+  });
+
+  it('研究附件通过登录态取流并释放本地下载地址', async () => {
+    const url = '/api/hospital/files/download/payload.signature';
+    const blob = new Blob(['示例']);
+    getFileDownloadUrl.mockResolvedValue({
+      url,
+      sessionRequired: true,
+      originalName: '研究报告（示例）.pdf',
+    });
+    getResearchDownloadBlob.mockResolvedValue(blob);
+    const create = vi.fn(() => 'blob:research');
+    const revoke = vi.fn();
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+    vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: revoke });
+    vi.useFakeTimers();
+
+    expect(await downloadFileById('11')).toBe(true);
+    expect(getResearchDownloadBlob).toHaveBeenCalledWith(url);
+    expect(create).toHaveBeenCalledWith(blob);
+    expect(click.mock.instances[0]?.download).toBe('研究报告（示例）.pdf');
+    vi.runAllTimers();
+    expect(revoke).toHaveBeenCalledWith('blob:research');
   });
 
   it('签发失败返回 false（不跳转），由调用方提示', async () => {

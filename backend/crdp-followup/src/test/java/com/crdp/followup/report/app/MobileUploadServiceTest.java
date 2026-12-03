@@ -83,7 +83,9 @@ class MobileUploadServiceTest {
                         filePolicy,
                         crypto,
                         audit,
-                        redis);
+                        redis,
+                        mock(ResearchReportService.class),
+                        mock(com.crdp.framework.crypto.DigestService.class));
         SecurityContextHolder.getContext()
                 .setAuthentication(
                         new org.springframework.security.authentication

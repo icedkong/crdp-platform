@@ -79,6 +79,7 @@ public class NotifyDigestService {
     private final SmsOutbound sms;
     private final CryptoService crypto;
     private final Clock clock;
+    private final ResearchNoticeService research;
 
     /** 每租户最近一次触发日（tenantCode → 日期）；重启清零，每日上限兜底防超发。 */
     private final ConcurrentHashMap<String, LocalDate> fired = new ConcurrentHashMap<>();
@@ -91,8 +92,18 @@ public class NotifyDigestService {
             NotifyRecipientMapper recipients,
             NoticeInboxService inbox,
             SmsOutbound sms,
-            CryptoService crypto) {
-        this(sendLog, rules, settings, recipients, inbox, sms, crypto, Clock.system(BUSINESS_ZONE));
+            CryptoService crypto,
+            ResearchNoticeService research) {
+        this(
+                sendLog,
+                rules,
+                settings,
+                recipients,
+                inbox,
+                sms,
+                crypto,
+                research,
+                Clock.system(BUSINESS_ZONE));
     }
 
     NotifyDigestService(
@@ -103,6 +114,7 @@ public class NotifyDigestService {
             NoticeInboxService inbox,
             SmsOutbound sms,
             CryptoService crypto,
+            ResearchNoticeService research,
             Clock clock) {
         this.sendLog = sendLog;
         this.rules = rules;
@@ -112,6 +124,7 @@ public class NotifyDigestService {
         this.sms = sms;
         this.crypto = crypto;
         this.clock = clock;
+        this.research = research;
     }
 
     /** 一轮结果（日志与测试断言用；不含患者信息）。 */
@@ -193,20 +206,35 @@ public class NotifyDigestService {
             if (rows.isEmpty()) {
                 continue;
             }
-            int total = rows.size();
-            int overdue =
-                    (int)
-                            rows.stream()
-                                    .filter(
-                                            row ->
-                                                    NotifyEventType.TASK_OVERDUE
-                                                            .name()
-                                                            .equals(row.eventType()))
-                                    .count();
-            List<Long> rowIds = rows.stream().map(NotifySendLogRow::id).toList();
-            if (inboxDigestOn) {
-                deliverDigestInbox(recipientId, now, total, overdue);
+            var researchRows = rows.stream().filter(row -> row.researchTaskId() != null).toList();
+            var rejected = unauthorizedResearch(researchRows, recipientId);
+            if (!rejected.isEmpty()) {
+                sendLog.markQueued(rejected, "SKIPPED", null, "研究任务当前不可投递");
+                var rejectedIds = java.util.Set.copyOf(rejected);
+                rows = rows.stream().filter(row -> !rejectedIds.contains(row.id())).toList();
             }
+            if (rows.isEmpty()) {
+                smsSkipped++;
+                continue;
+            }
+            // 站内信汇总保留普通待办口径；研究站内信逐任务保存，后续可独立复核授权。
+            if (inboxDigestOn) {
+                var ordinary = rows.stream().filter(row -> row.researchTaskId() == null).toList();
+                if (!ordinary.isEmpty()) {
+                    int overdue =
+                            (int)
+                                    ordinary.stream()
+                                            .filter(
+                                                    row ->
+                                                            NotifyEventType.TASK_OVERDUE
+                                                                    .name()
+                                                                    .equals(row.eventType()))
+                                            .count();
+                    deliverDigestInbox(recipientId, now, ordinary.size(), overdue);
+                }
+            }
+            int total = rows.size();
+            List<Long> rowIds = rows.stream().map(NotifySendLogRow::id).toList();
             // 免打扰：短信推迟（行保持 QUEUED，次日汇总带上），站内信已投不受影响
             if (quiet) {
                 smsDeferred++;
@@ -270,6 +298,18 @@ public class NotifyDigestService {
                 outcome.smsDeferred(),
                 outcome.smsSkipped());
         return outcome;
+    }
+
+    private List<Long> unauthorizedResearch(List<NotifySendLogRow> rows, long recipient) {
+        if (rows.isEmpty()) return List.of();
+        if (!research.openForJob()) return rows.stream().map(NotifySendLogRow::id).toList();
+        return rows.stream()
+                .filter(
+                        row ->
+                                !research.canDeliver(
+                                        row.researchTaskId(), recipient, row.eventType()))
+                .map(NotifySendLogRow::id)
+                .toList();
     }
 
     /**

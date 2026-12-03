@@ -44,7 +44,28 @@ public class MobileUploadTokenStore {
             LocationInput presetLocation,
             List<String> fileIds,
             String status,
-            String reportId) {
+            String reportId,
+            ResearchReportTarget research) {
+        public Payload(
+                String issuerToken,
+                long tenantId,
+                String tenantCode,
+                long patientId,
+                LocationInput presetLocation,
+                List<String> fileIds,
+                String status,
+                String reportId) {
+            this(
+                    issuerToken,
+                    tenantId,
+                    tenantCode,
+                    patientId,
+                    presetLocation,
+                    fileIds,
+                    status,
+                    reportId,
+                    null);
+        }
 
         Payload withFiles(List<String> files) {
             return new Payload(
@@ -55,7 +76,8 @@ public class MobileUploadTokenStore {
                     presetLocation,
                     files,
                     status,
-                    reportId);
+                    reportId,
+                    research);
         }
 
         Payload asSubmitted(String reportId) {
@@ -67,9 +89,20 @@ public class MobileUploadTokenStore {
                     presetLocation,
                     fileIds,
                     STATUS_SUBMITTED,
-                    reportId);
+                    reportId,
+                    research);
         }
     }
+
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long>
+            REPLACE_PENDING =
+                    new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                            """
+                    if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end
+                    redis.call('SET',KEYS[1],ARGV[2],'KEEPTTL')
+                    return 1
+                    """,
+                            Long.class);
 
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
@@ -92,6 +125,16 @@ public class MobileUploadTokenStore {
             String tenantCode,
             long patientId,
             LocationInput preset) {
+        return issue(issuerToken, tenantId, tenantCode, patientId, preset, null);
+    }
+
+    public Issued issue(
+            String issuerToken,
+            long tenantId,
+            String tenantCode,
+            long patientId,
+            LocationInput preset,
+            ResearchReportTarget research) {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = HexFormat.of().formatHex(bytes);
@@ -105,7 +148,8 @@ public class MobileUploadTokenStore {
                         preset,
                         new ArrayList<>(),
                         STATUS_PENDING,
-                        null);
+                        null,
+                        research);
         write(token, payload);
         return new Issued(token, expiresAt);
     }
@@ -117,6 +161,17 @@ public class MobileUploadTokenStore {
 
     /** 追加一个已上传文件（保持剩余 TTL，不续期——过期时刻以签发为准）。 */
     public void appendFile(String token, Payload current, String fileId) {
+        if (current.research() != null) {
+            updateResearch(
+                    token,
+                    latest -> {
+                        if (latest.fileIds().contains(fileId)) return latest;
+                        var ids = new ArrayList<>(latest.fileIds());
+                        ids.add(fileId);
+                        return latest.withFiles(List.copyOf(ids));
+                    });
+            return;
+        }
         List<String> files = new ArrayList<>(current.fileIds());
         files.add(fileId);
         writeKeepTtl(token, current.withFiles(List.copyOf(files)));
@@ -124,7 +179,34 @@ public class MobileUploadTokenStore {
 
     /** 标记已提交（一次性消费；保留剩余 TTL 供电脑端轮询）。 */
     public void markSubmitted(String token, Payload current, String reportId) {
+        if (current.research() != null) {
+            updateResearch(token, latest -> latest.asSubmitted(reportId));
+            return;
+        }
         writeKeepTtl(token, current.asSubmitted(reportId));
+    }
+
+    /** 保留 Redis 原 TTL，避免并发上传覆盖文件清单或恢复已消费令牌。 */
+    private void updateResearch(String token, java.util.function.UnaryOperator<Payload> changes) {
+        for (int attempt = 0; attempt < 8; attempt++) {
+            String raw = redis.opsForValue().get(key(token));
+            Payload latest = read(token, raw);
+            if (latest == null
+                    || latest.research() == null
+                    || !STATUS_PENDING.equals(latest.status())) return;
+            try {
+                if (Long.valueOf(1L)
+                        .equals(
+                                redis.execute(
+                                        REPLACE_PENDING,
+                                        List.of(key(token)),
+                                        raw,
+                                        json.writeValueAsString(changes.apply(latest))))) return;
+            } catch (JsonProcessingException ex) {
+                throw new IllegalStateException("研究上传令牌序列化失败", ex);
+            }
+        }
+        throw new com.crdp.framework.web.ApiException(409, 40900, "上传状态已变化，请重试");
     }
 
     /** 令牌剩余秒数（电脑端轮询展示倒计时；不存在返回 0）。 */
@@ -181,7 +263,8 @@ public class MobileUploadTokenStore {
                         payload.presetLocation(),
                         payload.fileIds() == null ? List.of() : payload.fileIds(),
                         payload.status() == null ? STATUS_PENDING : payload.status(),
-                        payload.reportId());
+                        payload.reportId(),
+                        payload.research());
             }
             return payload;
         } catch (JsonProcessingException ex) {

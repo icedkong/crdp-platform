@@ -112,6 +112,7 @@ export interface H5LocationOption {
 }
 
 export interface H5Info {
+  fixedLocation?: boolean;
   patientName: string;
   medicalRecordNo: string;
   wardName: null | string;

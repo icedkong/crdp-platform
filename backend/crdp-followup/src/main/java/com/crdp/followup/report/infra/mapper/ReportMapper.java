@@ -109,10 +109,11 @@ public interface ReportMapper {
             """
             INSERT INTO rpt_report (patient_id, type_code, type_name, name_id, name_snapshot,
                                     contact_log_id, report_date, findings, conclusion, note,
-                                    field_values, digitize_status, status, version, created_by)
+                                    field_values, digitize_status, status, version, created_by,
+                                    research_enrollment_id,research_record_id,research_upload_digest)
             VALUES (#{patientId}, #{typeCode}, #{typeName}, #{nameId}, #{nameSnapshot},
                     #{contactLogId}, #{reportDate}, #{findings}, #{conclusion}, #{note},
-                    #{fieldValues}, #{digitizeStatus}, 'NORMAL', 0, #{createdBy})
+                    #{fieldValues}, #{digitizeStatus}, 'NORMAL', 0, #{createdBy},#{researchEnrollmentId},#{researchRecordId},#{researchUploadDigest})
             """)
     @Options(useGeneratedKeys = true, keyProperty = "id", keyColumn = "id")
     int insertReport(ReportInsert row);
@@ -180,7 +181,7 @@ public interface ReportMapper {
                    r.location_adjusted AS locationAdjusted, r.version,
                    r.created_by AS createdBy, u.display_name AS creatorName,
                    r.created_at AS createdAt
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             LEFT JOIN sys_user u ON u.id = r.created_by
             WHERE r.patient_id = #{patientId} AND r.status = 'NORMAL'
@@ -196,7 +197,7 @@ public interface ReportMapper {
                    l.link_record_id AS linkRecordId, l.anchor_type AS anchorType,
                    l.anchor_key AS anchorKey, l.template_version AS templateVersion,
                    l.adjusted
-            FROM rpt_report_link l
+            FROM rpt_legacy_report_link l
             JOIN pt_patient pt ON pt.id = l.patient_id AND pt.deleted = 0
             WHERE l.patient_id = #{patientId}
             ORDER BY l.id ASC
@@ -211,7 +212,7 @@ public interface ReportMapper {
     @Select(
             """
             SELECT f.report_id AS reportId, COUNT(*) AS fileCount
-            FROM rpt_report_file f
+            FROM rpt_legacy_report_file f
             JOIN pt_patient pt ON pt.id = f.patient_id AND pt.deleted = 0
             JOIN sys_file sf ON sf.id = f.file_id AND sf.status <> 'DELETED'
             WHERE f.patient_id = #{patientId}
@@ -226,7 +227,7 @@ public interface ReportMapper {
     @Select(
             """
             SELECT f.report_id AS reportId, f.file_id AS fileId, sf.format_code AS formatCode
-            FROM rpt_report_file f
+            FROM rpt_legacy_report_file f
             JOIN pt_patient pt ON pt.id = f.patient_id AND pt.deleted = 0
             JOIN sys_file sf ON sf.id = f.file_id AND sf.status <> 'DELETED'
             WHERE f.patient_id = #{patientId}
@@ -241,9 +242,9 @@ public interface ReportMapper {
             SELECT r.id, t.id AS taskId, n.name AS nodeName, r.source, r.visit_date AS visitDate,
                    t.plan_date AS planDate, r.form_code AS formCode,
                    r.template_version AS templateVersion, r.status
-            FROM fu_record r
+            FROM fu_legacy_record r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
-            LEFT JOIN fu_task t ON t.id = r.task_id
+            LEFT JOIN fu_legacy_task t ON t.id = r.task_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             WHERE r.patient_id = #{patientId} AND r.deleted = 0
             ORDER BY COALESCE(t.plan_date, r.visit_date) ASC, r.id ASC
@@ -259,7 +260,7 @@ public interface ReportMapper {
             SELECT r.id, r.patient_id AS patientId, r.type_code AS typeCode,
                    r.type_name AS typeName, r.name_snapshot AS nameSnapshot,
                    r.report_date AS reportDate
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.id = #{id} AND r.status = 'NORMAL'
             """)
@@ -273,7 +274,7 @@ public interface ReportMapper {
                    l.link_record_id AS linkRecordId, l.anchor_type AS anchorType,
                    l.anchor_key AS anchorKey, l.template_version AS templateVersion,
                    l.adjusted
-            FROM rpt_report_link l
+            FROM rpt_legacy_report_link l
             JOIN pt_patient pt ON pt.id = l.patient_id AND pt.deleted = 0
             WHERE l.report_id = #{reportId}
             ORDER BY l.id ASC
@@ -285,7 +286,7 @@ public interface ReportMapper {
     @Select(
             """
             SELECT v.item_code AS itemCode, v.result
-            FROM rpt_indicator_value v
+            FROM rpt_legacy_indicator_value v
             JOIN pt_patient pt ON pt.id = v.patient_id AND pt.deleted = 0
             WHERE v.report_id = #{reportId}
             ORDER BY v.sort_no, v.id
@@ -318,7 +319,7 @@ public interface ReportMapper {
     @Select(
             """
             SELECT f.file_id AS fileId, sf.original_name AS originalName
-            FROM rpt_report_file f
+            FROM rpt_legacy_report_file f
             JOIN sys_file sf ON sf.id = f.file_id
             WHERE f.report_id = #{reportId}
             ORDER BY f.sort_no, f.id
@@ -336,7 +337,7 @@ public interface ReportMapper {
     @Select(
             """
             SELECT f.file_id AS fileId, sf.original_name AS originalName
-            FROM rpt_report_file f
+            FROM rpt_legacy_report_file f
             JOIN sys_file sf ON sf.id = f.file_id AND sf.status <> 'DELETED'
             WHERE f.report_id = #{reportId} AND f.file_id = #{fileId}
             """)
@@ -370,7 +371,7 @@ public interface ReportMapper {
             SELECT r.id, r.patient_id AS patientId, r.type_code AS typeCode,
                    r.type_name AS typeName, r.name_snapshot AS nameSnapshot,
                    r.report_date AS reportDate
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             WHERE r.contact_log_id = #{contactLogId} AND r.status = 'NORMAL'
             """)
     List<ReportHeadRow> callReportsOfContact(@Param("contactLogId") long contactLogId);
@@ -429,8 +430,8 @@ public interface ReportMapper {
             """
             SELECT f.report_id AS reportId, r.patient_id AS patientId, r.type_code AS typeCode,
                    r.type_name AS typeName, r.name_snapshot AS nameSnapshot
-            FROM rpt_report_file f
-            JOIN rpt_report r ON r.id = f.report_id AND r.status = 'NORMAL'
+            FROM rpt_legacy_report_file f
+            JOIN rpt_legacy_report r ON r.id = f.report_id AND r.status = 'NORMAL'
             WHERE f.file_id = #{fileId}
             """)
     ReportFileContextRow reportFileContext(@Param("fileId") long fileId);
@@ -456,8 +457,8 @@ public interface ReportMapper {
                    l.link_type AS linkType, l.link_record_id AS linkRecordId,
                    l.anchor_type AS anchorType, l.anchor_key AS anchorKey,
                    l.template_version AS templateVersion, l.adjusted
-            FROM rpt_report_link l
-            JOIN rpt_report r ON r.id = l.report_id AND r.status = 'NORMAL'
+            FROM rpt_legacy_report_link l
+            JOIN rpt_legacy_report r ON r.id = l.report_id AND r.status = 'NORMAL'
             ORDER BY l.report_id, l.id
             """)
     List<ScanRow> scanActiveLinks();
@@ -472,8 +473,8 @@ public interface ReportMapper {
             SELECT r.id, t.id AS taskId, n.name AS nodeName, r.source, r.visit_date AS visitDate,
                    t.plan_date AS planDate, r.form_code AS formCode,
                    r.template_version AS templateVersion, r.status
-            FROM fu_record r
-            LEFT JOIN fu_task t ON t.id = r.task_id
+            FROM fu_legacy_record r
+            LEFT JOIN fu_legacy_task t ON t.id = r.task_id
             LEFT JOIN fu_plan_node n ON n.id = t.node_id
             WHERE r.id = #{id} AND r.deleted = 0
             """)
@@ -577,7 +578,7 @@ public interface ReportMapper {
             SELECT r.id AS reportId, r.patient_id AS patientId, r.type_name AS typeName,
                    r.name_snapshot AS nameSnapshot, r.legacy_link_type AS legacyLinkType,
                    r.legacy_link_year AS legacyLinkYear
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.status = 'NORMAL'
               AND r.legacy_link_type IS NOT NULL AND r.legacy_migrated_at IS NULL
@@ -589,7 +590,7 @@ public interface ReportMapper {
     @IgnoreScope(reason = "历史报告单位置迁移计数（E18-T08）：全租户口径，只回计数不吐患者数据")
     @Select(
             """
-            SELECT COUNT(*) FROM rpt_report
+            SELECT COUNT(*) FROM rpt_legacy_report
             WHERE legacy_link_type IS NOT NULL AND legacy_migrated_at IS NOT NULL
             """)
     long countMigratedLegacyReports();
@@ -602,7 +603,7 @@ public interface ReportMapper {
     @Select(
             """
             SELECT id, template_version AS templateVersion
-            FROM fu_record
+            FROM fu_legacy_record
             WHERE patient_id = #{patientId} AND followup_year = #{year}
             ORDER BY id LIMIT 1
             """)
@@ -619,7 +620,7 @@ public interface ReportMapper {
                    l.link_record_id AS linkRecordId, l.anchor_type AS anchorType,
                    l.anchor_key AS anchorKey, l.template_version AS templateVersion,
                    l.adjusted
-            FROM rpt_report_link l
+            FROM rpt_legacy_report_link l
             WHERE l.report_id = #{reportId}
             ORDER BY l.id ASC
             """)
@@ -642,12 +643,12 @@ public interface ReportMapper {
 
     /** 类型被报告单引用数（全租户，含已删报告单——守卫不因软删除失效）。 */
     @IgnoreScope(reason = "配置删除守卫计数（E16-T02 / OQ-95②）：全租户口径，只回计数不吐患者数据")
-    @Select("SELECT COUNT(*) FROM rpt_report WHERE type_code = #{typeCode}")
+    @Select("SELECT COUNT(*) FROM rpt_legacy_report WHERE type_code = #{typeCode}")
     long countReportsOfType(@Param("typeCode") String typeCode);
 
     /** 名称被报告单引用数（全租户，含已删报告单）。 */
     @IgnoreScope(reason = "配置删除守卫计数（E16-T02 / OQ-95②）：全租户口径，只回计数不吐患者数据")
-    @Select("SELECT COUNT(*) FROM rpt_report WHERE name_id = #{nameId}")
+    @Select("SELECT COUNT(*) FROM rpt_legacy_report WHERE name_id = #{nameId}")
     long countReportsOfName(@Param("nameId") long nameId);
 
     // ---------------------------------------------------------------- 电子化状态手工修改（E21-T15 /
@@ -669,7 +670,7 @@ public interface ReportMapper {
             SELECT r.id, r.patient_id AS patientId, r.type_name AS typeName,
                    r.name_snapshot AS nameSnapshot, r.digitize_status AS digitizeStatus,
                    r.version
-            FROM rpt_report r
+            FROM rpt_legacy_report r
             JOIN pt_patient pt ON pt.id = r.patient_id AND pt.deleted = 0
             WHERE r.id = #{id} AND r.status = 'NORMAL'
             """)

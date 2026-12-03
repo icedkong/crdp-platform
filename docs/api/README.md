@@ -20,6 +20,7 @@
 | `notify.md` | 站内信、短信、通知规则、个人偏好、Webhook（crdp-system） | A-NTF、C-NTF、PLT-CFG-005..007 |
 | `stats.md` | 首页卡片、统计页（crdp-followup） | A-DASH、C-DASH |
 | `import-export.md` | Excel 导入、宽表导入、导出与审批（crdp-followup / crdp-system） | A-PAT-008/009/018、C-PAT-008/014、PLT-ORG-007 |
+| `research.md` | 科研项目、成员、方案版本与研究入组（RS-02 开发契约） | RS-REQ-01～05 |
 | `audit.md` | 操作日志、登录日志、数据访问日志、平台访问日志（两端） | PLT-AUD-* |
 
 ## 2. 通用约定
