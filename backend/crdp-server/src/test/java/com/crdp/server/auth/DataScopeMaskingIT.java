@@ -277,7 +277,7 @@ class DataScopeMaskingIT {
                 + ")";
     }
 
-    /** 类型 SELF（仅本人）：患者 SQL 取「责任医生或任务负责人 = 本人」；输出默认脱敏。 */
+    /** 类型 SELF（仅本人）：患者 SQL 取「责任医生或任务负责人 = 本人」（A-WARD-003）；输出默认脱敏。 */
     @Test
     void selfScopeFiltersByResponsibleUserAndMasks() throws Exception {
         SessionPrincipal principal =
