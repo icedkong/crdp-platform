@@ -1,5 +1,6 @@
 package com.crdp.server.platform;
 
+import com.crdp.followup.research.app.ResearchEnrollmentService;
 import com.crdp.framework.audit.AuditEvent;
 import com.crdp.framework.audit.AuditLogger;
 import com.crdp.framework.security.CurrentSession;
@@ -69,6 +70,7 @@ public class TenantModuleService {
     private final SessionStore sessions;
     private final PermissionVersionStore permissionVersions;
     private final RoleTemplateService roleTemplates;
+    private final ResearchEnrollmentService researchEnrollments;
 
     public TenantModuleService(
             JdbcTemplate platform,
@@ -78,7 +80,8 @@ public class TenantModuleService {
             AuditLogger audit,
             SessionStore sessions,
             PermissionVersionStore permissionVersions,
-            RoleTemplateService roleTemplates) {
+            RoleTemplateService roleTemplates,
+            ResearchEnrollmentService researchEnrollments) {
         this.platform = platform;
         this.registry = registry;
         this.routing = routing;
@@ -87,6 +90,7 @@ public class TenantModuleService {
         this.sessions = sessions;
         this.permissionVersions = permissionVersions;
         this.roleTemplates = roleTemplates;
+        this.researchEnrollments = researchEnrollments;
     }
 
     // ---------------------------------------------------------------- DTO
@@ -129,7 +133,7 @@ public class TenantModuleService {
             String tenantStatus,
             List<TenantModuleView> modules) {}
 
-    /** 关闭影响评估（PLT-MOD-005）：在线用户数、进行中任务数与仍依赖它的已开通模块。 */
+    /** 关闭影响评估（PLT-MOD-005）：在线用户数、进行中任务数、仍依赖它的已开通模块与研究在组人数（RS-16a； 入组表未建或租户库不可达时为空）。 */
     public record CloseImpactView(
             long tenantId,
             String tenantCode,
@@ -137,7 +141,8 @@ public class TenantModuleService {
             String moduleName,
             long onlineUserCount,
             Long pendingTaskCount,
-            List<String> dependentModules) {}
+            List<String> dependentModules,
+            Long activeEnrollmentCount) {}
 
     /** 模块级配置（PLT-MOD-008）：默认值来自代码登记，租户覆盖值优先。 */
     public record ConfigValueView(
@@ -214,7 +219,8 @@ public class TenantModuleService {
                             str(module.get("name")),
                             sessions.listForTenant(tenantId).size(),
                             pendingTaskCount(tenantId, str(tenant.get("code"))),
-                            dependentOpenModules(moduleCode, states));
+                            dependentOpenModules(moduleCode, states),
+                            activeEnrollmentCount(tenantId, str(tenant.get("code"))));
                 });
     }
 
@@ -996,6 +1002,19 @@ public class TenantModuleService {
                                         + " WHERE status NOT IN ('DONE', 'CLOSED', 'CANCELLED')",
                                 Long.class);
                     });
+        } catch (UnknownTenantDataSourceException | DataAccessException ex) {
+            return null;
+        }
+    }
+
+    /** 研究在组人数（关闭影响评估，RS-16a）：经科研子域的应用接口只计数；入组表未建或租户库不可达时返回空。 */
+    private Long activeEnrollmentCount(long tenantId, String tenantCode) {
+        if (!routing.hasTenant(tenantId)) {
+            return null;
+        }
+        try {
+            return TenantContext.callAsTenant(
+                    tenantId, tenantCode, () -> researchEnrollments.activeEnrollmentCount());
         } catch (UnknownTenantDataSourceException | DataAccessException ex) {
             return null;
         }

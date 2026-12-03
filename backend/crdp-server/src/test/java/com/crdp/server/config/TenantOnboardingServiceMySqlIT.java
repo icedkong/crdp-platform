@@ -102,8 +102,8 @@ class TenantOnboardingServiceMySqlIT {
 
     private static TenantOnboardingService service(TenantDataSourceRegistry registryToUse) {
         // 平台操作走路由数据源（平台上下文），租户操作在租户上下文内路由到该院池
-        // 模块开通（E05-T05）只用到平台库 / 租户库与审计；会话与权限版本重算在新建租户路径不触发，
-        // 这里传 null（该 IT 无 Redis，bump 不会被调用）。
+        // 模块开通（E05-T05）只用到平台库 / 租户库与审计；会话、权限版本重算与关闭影响评估的在组人数
+        // 在新建租户路径不触发，这里传 null（该 IT 无 Redis，bump 不会被调用）。
         return new TenantOnboardingService(
                 new JdbcTemplate(routing),
                 registryToUse,
@@ -125,8 +125,8 @@ class TenantOnboardingServiceMySqlIT {
                                 event -> {}),
                         null,
                         null,
-                        new com.crdp.server.platform.RoleTemplateService(
-                                new JdbcTemplate(routing))),
+                        new com.crdp.server.platform.RoleTemplateService(new JdbcTemplate(routing)),
+                        null),
                 // E06-T12：local/dev 演示占位替换器，本 IT 手工装配传空提供者
                 EmptyObjectProvider.get(),
                 EmptyObjectProvider.get(),

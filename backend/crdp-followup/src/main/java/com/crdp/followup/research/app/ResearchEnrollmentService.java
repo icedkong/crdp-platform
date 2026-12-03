@@ -85,6 +85,11 @@ public class ResearchEnrollmentService {
         return new ResearchAccessService.Page<>(rows, total, page, size);
     }
 
+    /** 平台端关闭模块的影响评估用（RS-16a）：全院研究在组人数；调用方须处于租户上下文，只计数不读患者数据。 */
+    public long activeEnrollmentCount() {
+        return enrollments.countActive();
+    }
+
     @Transactional
     public List<ResearchEnrollmentMapper.Candidate> candidates(long patient) {
         long actor = ResearchAccessService.hospital().userId();

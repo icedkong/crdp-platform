@@ -111,7 +111,7 @@ H5 沿用 `/api/h5/upload/{token}` 系列接口。研究二维码信息的 fixed
 
 ### 研究导入、联系记录与前次对比（RS-11）
 
-导入前缀为 `/api/hospital/research/projects/{projectId}/imports`。所有入口需要 `research:import:manage`、已开启的研究模块和 `wide_import` 功能，以及有效项目成员身份。查询和操作作业需要当前操作者是创建者，且各有效行的患者仍在本人数据范围内。越范围的目标作业返回 40400。
+导入前缀为 `/api/hospital/research/projects/{projectId}/imports`。所有入口需要 `research:import:manage`、已开启的研究模块，以及有效项目成员身份；不随普通历史数据导入的开关 `wide_import`（RS-16a 解绑：两者是不同的功能，科研导入由研究模块开关与权限码控制）。查询和操作作业需要当前操作者是创建者，且各有效行的患者仍在本人数据范围内。越范围的目标作业返回 40400。
 
 | 方法与路径 | 请求和返回 |
 | --- | --- |

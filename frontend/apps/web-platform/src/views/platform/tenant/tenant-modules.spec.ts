@@ -99,6 +99,7 @@ describe('e05-T05 原因与影响面', () => {
       moduleCode: 'followup',
       moduleName: '随访',
       onlineUserCount: 3,
+      activeEnrollmentCount: null,
       pendingTaskCount: null,
       tenantCode: 'demoa',
       tenantId: 1,
@@ -106,17 +107,20 @@ describe('e05-T05 原因与影响面', () => {
     expect(impactLines(impact)).toEqual([
       '在线用户：3 个',
       '进行中随访任务：暂无数据（任务表未建）',
+      '研究在组人数：暂无数据（入组表未建）',
       '关闭后菜单与接口立即收回（模块接口返回 40301），数据与角色授权保留',
     ]);
     expect(
       impactLines({
         ...impact,
+        activeEnrollmentCount: 7,
         dependentModules: ['rct'],
         pendingTaskCount: 12,
       }),
     ).toEqual([
       '在线用户：3 个',
       '进行中随访任务：12 个',
+      '研究在组人数：7 人',
       '仍被已开通模块依赖：rct（须先关闭它们）',
     ]);
   });
