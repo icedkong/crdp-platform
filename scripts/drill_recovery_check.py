@@ -20,7 +20,7 @@
      C1 = 同步后（不得恢复）——链值连续性随恢复点截断的直接证据；
    - 跑 `cross_region_drill.sh` local-drill 全流程（七阶段、报告存档），随后逐项：
      ① 恢复点三态标记（M0 在 / M1、M2 不在）② 迁移历史随库恢复且版本集与仓库
-     脚本（base + followup + seed）一致 ③ 注册表改写完整（无故障区域残留、演练
+     脚本（`db/tenant` 下全部目录：base、各模块目录、seed）一致 ③ 注册表改写完整（无故障区域残留、演练
      租户行 db_name / jdbc / password_cipher 齐备）④ 健康检查（化身 = 报告判定，
      生产由人）⑤ 医院端冒烟（生产由人；机器侧恢复库逐表行数 = 副本基线）
      ⑥ DEW 密钥（生产由人；机器侧 password_cipher 随库恢复非空）⑦ 对象对齐
@@ -412,12 +412,16 @@ class RecoveryCheck:
         return [(r["id"], r["prev_hash"], r["hash"]) for r in rows]
 
     def repo_tenant_versions(self) -> set[str]:
+        """`db/tenant` 下全部子目录里的脚本版本。
+
+        租户全量迁移取「base + 各模块目录」（ModuleRegistry.tenantMigrationLocations）再加种子目录，
+        也就是这一层的全部子目录；新增模块（如 research）不必再来这里登记。
+        """
         versions: set[str] = set()
-        for sub in ("base", "followup", "seed"):
-            for script in (TENANT_MIGRATIONS / sub).glob("V*.sql"):
-                matched = re.match(r"V(\d+)__", script.name)
-                if matched:
-                    versions.add(matched.group(1))
+        for script in TENANT_MIGRATIONS.glob("*/V*.sql"):
+            matched = re.match(r"V(\d+)__", script.name)
+            if matched:
+                versions.add(matched.group(1))
         return versions
 
     def run(self) -> list[str]:
@@ -502,7 +506,7 @@ class RecoveryCheck:
         self.ok(history > 0, "2 迁移历史随库恢复", f"flyway_schema_history 成功版本 {history} 行（非空）")
         self.ok(recovered_versions == repo_versions,
                 "2 迁移历史随库恢复",
-                f"恢复库版本集与仓库脚本（base+followup+seed）一致（{len(recovered_versions)} 个）"
+                f"恢复库版本集与仓库脚本（db/tenant 下全部目录）一致（{len(recovered_versions)} 个）"
                 if recovered_versions == repo_versions else
                 f"恢复库版本集与仓库脚本不一致：缺 {sorted(repo_versions - recovered_versions)[:5]}"
                 f" 多 {sorted(recovered_versions - repo_versions)[:5]}")
