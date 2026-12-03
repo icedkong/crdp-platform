@@ -1,6 +1,6 @@
 # ADR 0009 · 项目、研究入组与计划入组
 
-状态：已实施（2026-12-02，合并前修复 F1～F9 完成后待合并确认）。依据 OQ-156～158，实施与放行按[开发计划](../tasks/research-development-plan.md)执行；迁移目录归属、普通业务经 legacy 视图读基表的规则和定制需求的交付方式见 [ADR 0010](0010-requirement-delivery-config-switch-extension.md)。
+状态：已接受（2026-12-03，PR #272 合并）。依据 OQ-156～158，实施与放行按[开发计划](../tasks/research-development-plan.md)执行；迁移目录归属、普通业务经 legacy 视图读基表的规则和定制需求的交付方式见 [ADR 0010](0010-requirement-delivery-config-switch-extension.md)。
 
 ## 归属与事务
 
