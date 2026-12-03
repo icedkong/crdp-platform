@@ -10,6 +10,9 @@ import com.crdp.framework.audit.AuditLogger;
 import com.crdp.framework.security.CurrentSession;
 import com.crdp.framework.security.SessionPrincipal;
 import com.crdp.framework.web.ApiException;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
@@ -46,7 +49,32 @@ public class ResearchReportService {
         this.audit = audit;
     }
 
-    public record Item(ResearchReportMapper.Summary report, List<String> fileIds) {}
+    /** 报告摘要视图；creatorName 是上传人显示名，createdAt 是北京时间（Asia/Shanghai）带时区的时间。 */
+    public record ReportView(
+            String id,
+            String typeCode,
+            String typeName,
+            String nameSnapshot,
+            LocalDate reportDate,
+            String creatorName,
+            OffsetDateTime createdAt) {}
+
+    /** 列表项：报告摘要与附件。files 供预览与下载（格式、名称），fileIds 保留给既有调用方。 */
+    public record Item(
+            ReportView report, List<String> fileIds, List<ResearchReportMapper.FileView> files) {}
+
+    private static ReportView view(ResearchReportMapper.Summary row) {
+        return new ReportView(
+                row.id(),
+                row.typeCode(),
+                row.typeName(),
+                row.nameSnapshot(),
+                row.reportDate(),
+                row.creatorName(),
+                row.createdAt() == null
+                        ? null
+                        : row.createdAt().atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime());
+    }
 
     public record Page(List<Item> items, long total, int pageNo, int pageSize) {}
 
@@ -68,7 +96,12 @@ public class ResearchReportService {
         if (page < 1 || size < 1 || size > 100) throw bad("分页参数无效");
         var items =
                 mapper.list(enrollment, record, (long) (page - 1) * size, size).stream()
-                        .map(row -> new Item(row, mapper.files(Long.parseLong(row.id()))))
+                        .map(
+                                row ->
+                                        new Item(
+                                                view(row),
+                                                mapper.files(Long.parseLong(row.id())),
+                                                mapper.filesOf(Long.parseLong(row.id()))))
                         .toList();
         long total = mapper.count(enrollment, record);
         audit.append(

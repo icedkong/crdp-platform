@@ -124,13 +124,13 @@ export function publishResearchProtocol(
 const patientPath = (patient: string) =>
   `/research/patients/${encodeURIComponent(patient)}`;
 
-function enrollmentPath(patient: string, enrollment: string) {
+export function enrollmentPath(patient: string, enrollment: string) {
   return apiPath(
     `${patientPath(patient)}/enrollments/${encodeURIComponent(enrollment)}`,
   );
 }
 
-function pagination(pageNo: number) {
+export function pagination(pageNo: number) {
   return { params: { pageNo, pageSize: 20 } };
 }
 

@@ -238,7 +238,8 @@ public interface ResearchStatsMapper {
             """
         j.id,j.applicant_id AS applicantId,j.export_type AS metric,j.condition_json AS conditionJson,
         j.status,j.row_count AS rowCount,j.reason,j.file_name AS fileName,j.file_hash AS fileHash,
-        j.fail_reason AS failReason,j.created_at AS createdAt,j.expires_at AS expiresAt
+        j.fail_reason AS failReason,j.created_at AS createdAt,j.expires_at AS expiresAt,
+        j.applicant_name AS applicantName,j.approve_comment AS approveComment
         """;
 
     String JOB_SCOPE =
@@ -270,7 +271,9 @@ public interface ResearchStatsMapper {
             String fileHash,
             String failReason,
             LocalDateTime createdAt,
-            LocalDateTime expiresAt) {}
+            LocalDateTime expiresAt,
+            String applicantName,
+            String approveComment) {}
 
     @Select("SELECT " + JOB_FIELDS + JOB_SCOPE + " AND j.id=#{job}")
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)

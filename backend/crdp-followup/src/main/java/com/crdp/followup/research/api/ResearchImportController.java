@@ -1,6 +1,7 @@
 package com.crdp.followup.research.api;
 
 import com.crdp.followup.research.api.ResearchAccessController.Version;
+import com.crdp.followup.research.app.ResearchAccessService.Page;
 import com.crdp.followup.research.app.ResearchImportService;
 import com.crdp.followup.research.app.ResearchImportService.View;
 import com.crdp.framework.security.RequireModule;
@@ -55,6 +56,16 @@ public class ResearchImportController {
                                 .toString())
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(content);
+    }
+
+    @GetMapping
+    @RequireModule("research")
+    @RequiresPermission("research:import:manage")
+    public ApiResponse<Page<View>> list(
+            @PathVariable long project,
+            @RequestParam(defaultValue = "1") int pageNo,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(service.page(project, pageNo, pageSize));
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

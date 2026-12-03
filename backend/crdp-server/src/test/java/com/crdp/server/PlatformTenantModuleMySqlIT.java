@@ -2937,6 +2937,18 @@ class PlatformTenantModuleMySqlIT {
         var bCommitted =
                 post(Map.of("baseVersion", data(bReady).get("version")), bJob + "/confirm", token);
         assertEquals("COMMITTED", data(bCommitted).get("status"));
+        // RS-16：作业列表只列本项目、本人创建的作业
+        String aJobId = String.valueOf(data(committed).get("id"));
+        assertTrue(
+                pageItems(request(HttpMethod.GET, aPath, token, null)).stream()
+                        .map(row -> String.valueOf(((Map<?, ?>) row).get("id")))
+                        .anyMatch(aJobId::equals),
+                "A 项目的作业列表应包含本次作业");
+        assertTrue(
+                pageItems(request(HttpMethod.GET, bPath, token, null)).stream()
+                        .map(row -> String.valueOf(((Map<?, ?>) row).get("id")))
+                        .noneMatch(aJobId::equals),
+                "B 项目的作业列表不含 A 项目的作业");
         assertEquals(
                 aOriginal + 1,
                 pageItems(request(HttpMethod.GET, a + "/records", token, null)).size());

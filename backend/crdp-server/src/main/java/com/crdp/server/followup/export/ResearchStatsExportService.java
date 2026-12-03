@@ -92,6 +92,7 @@ public class ResearchStatsExportService {
     public record Command(
             String metric, Long protocolId, Long wardId, Long doctorId, String reason) {}
 
+    /** 作业视图。filter 是申请时固化的筛选（审批人核对用）；approveComment 为审批意见，仅已驳回的作业返回。 */
     public record View(
             String id,
             String metric,
@@ -102,7 +103,10 @@ public class ResearchStatsExportService {
             String fileName,
             String failReason,
             OffsetDateTime createdAt,
-            OffsetDateTime expiresAt) {}
+            OffsetDateTime expiresAt,
+            String applicantName,
+            Filter filter,
+            String approveComment) {}
 
     private record FieldValue(
             String code, String unit, JsonNode value, List<Choice> selectedOptions) {}
@@ -173,9 +177,7 @@ public class ResearchStatsExportService {
         long offset = ResearchAccessService.offset(page, size);
         long count = repo.jobCount(project, actor, pending);
         var rows =
-                repo.jobs(project, actor, pending, offset, size).stream()
-                        .map(ResearchStatsExportService::view)
-                        .toList();
+                repo.jobs(project, actor, pending, offset, size).stream().map(this::view).toList();
         audit.append(
                 AuditEntry.dataAccess("research", "BATCH_QUERY")
                         .objectType("rs_project")
@@ -409,7 +411,13 @@ public class ResearchStatsExportService {
         }
     }
 
-    private static View view(Job job) {
+    private View view(Job job) {
+        Filter filter;
+        try {
+            filter = filterFrom(job);
+        } catch (RuntimeException ex) {
+            filter = new Filter(null, null, null);
+        }
         return new View(
                 job.id(),
                 job.metric(),
@@ -420,7 +428,10 @@ public class ResearchStatsExportService {
                 job.fileName(),
                 STATUS_FAILED.equals(job.status()) ? job.failReason() : null,
                 offset(job.createdAt()),
-                offset(job.expiresAt()));
+                offset(job.expiresAt()),
+                job.applicantName(),
+                filter,
+                STATUS_REJECTED.equals(job.status()) ? job.approveComment() : null);
     }
 
     private static String shortText(String value) {
