@@ -13,6 +13,7 @@
 
    - 拒绝非法租户编码 / 非法恢复点；未加 --yes 只出计划、零改动；
    - 从 t_rstcheck_pitr 恢复 → 新库 t_rstcheck_rst* 建成、表数与行数一致、flyway_schema_history 在；
+     视图随库恢复且定义不变（legacy 视图与科研的授权视图，RS-18）、恢复点之前写入的科研项目行还在（RS-18）；
    - 注册表切换到新库（db_name / jdbc_url），用户名不变，旧库原样保留（标记行还在，新库没有——
      「恢复到指定时间点」生效的直接证据）；
    - --stop-after import 不切换；--rollback 按 manifest 恢复注册表行。
@@ -52,6 +53,16 @@ MARKER_USER_ID = 999999
 MARKER_SQL = (
     f"INSERT INTO {MARKER_TABLE} (user_id, name, payload) VALUES "
     f"({MARKER_USER_ID}, '恢复演练标记（示例）', '{{\"filters\": []}}')"
+)
+
+# RS-18：科研的数据行。模块未开通的租户库里 rs_* 只是空表，CI 的 t_demoa 在演练时也已清空；
+# 演练前在生产库副本里造一个虚构项目（带负责人），证明恢复点之前写入的研究数据随库恢复
+RESEARCH_PROJECT_CODE = "RSTCHECK-RS18"
+RESEARCH_MARKER_SQL = (
+    f"INSERT INTO rs_project (code, name, created_by)"
+    f" SELECT '{RESEARCH_PROJECT_CODE}', '恢复演练项目（示例）', MIN(id) FROM sys_user;"
+    " INSERT INTO rs_project_member (project_id, user_id, member_role)"
+    f" SELECT id, created_by, 'LEAD' FROM rs_project WHERE code = '{RESEARCH_PROJECT_CODE}';"
 )
 
 # ---------------------------------------------------------------------------
@@ -100,6 +111,7 @@ REQUIRED_DOC = [
     "restore_tenant.sh",
     "plt_tenant_resource",
     "滚动重启",  # 生效步骤：池在启动时按注册表重建
+    "legacy 视图",  # RS-18：视图随库恢复且定义不变，验证清单须覆盖
     "## 4. 验证清单",
     "## 5. 回滚",
     "## 6. 清理",
@@ -231,6 +243,14 @@ class Drill:
     def row_count(self, db: str, table: str, where: str = "") -> int:
         return int(self.scalar(f"SELECT COUNT(*) FROM `{table}`{(' ' + where) if where else ''}", db))
 
+    def views(self, db: str) -> list[list[str]]:
+        # 名称、SQL SECURITY 与定义的摘要。定义里的表名带库名前缀，比对前把本库的前缀换成占位符——恢复出的视图
+        # 如果还指着别的库（比如快照库），归一化之后和快照对不上。DEFINER 在导入时被剥离，不比较
+        return self.rows(
+            "SELECT table_name, security_type,"
+            " SHA2(REPLACE(view_definition, CONCAT('`', table_schema, '`.`'), '`#`.`'), 256)"
+            f" FROM information_schema.views WHERE table_schema = '{db}' ORDER BY table_name")
+
     def resource_row(self) -> list[str]:
         rows = self.rows(
             "SELECT r.db_name, r.jdbc_url, r.db_username FROM plt_tenant_resource r"
@@ -277,6 +297,8 @@ class Drill:
         )
         # 生产库（恢复点之后仍在演进）
         self.copy_db(SOURCE_TENANT_DB, OLD_DB)
+        # 恢复点之前写入的科研项目：应随快照进入恢复点、随恢复进入新库（RS-18）
+        self.exec_mysql(RESEARCH_MARKER_SQL, db=OLD_DB)
         # PITR 快照：停在恢复点（比生产库早，不含标记行）
         self.copy_db(OLD_DB, PITR_DB)
         # 平台侧登记：与开通编排同构（plt_tenant + plt_tenant_resource）
@@ -384,6 +406,28 @@ def run_drill() -> int:
                  "旧库应原样保留（标记行还在）")
         grants = drill.exec_mysql("SHOW GRANTS FOR 'crdp_app'@'%'")
         drill.ok(db_name in grants, "租户账号应获得新库授权（GRANT 未生效）")
+
+        # RS-18：视图随库恢复且定义不变。行数基线只数基表，legacy 视图与科研的授权视图此前不在核对范围；
+        # 它们丢了或定义变了，普通入口会直接查不到普通随访数据、研究授权视图失效
+        restored_views = drill.views(db_name)
+        guarded = [row for row in restored_views if row[0].startswith(("fu_legacy_", "rpt_legacy_", "rs_"))]
+        legacy = [row[0] for row in restored_views if row[0].startswith(("fu_legacy_", "rpt_legacy_"))]
+        drill.ok(len(legacy) >= 7, f"新库应含 legacy 视图（fu_legacy_* / rpt_legacy_*），实际：{legacy}")
+        drill.ok(all(row[1] == "INVOKER" for row in guarded),
+                 f"legacy 视图与科研授权视图的 SQL SECURITY 应仍是 INVOKER：{[row[:2] for row in guarded]}")
+        if drill.views(PITR_DB) != restored_views:
+            drill.problems.append(
+                "新库的视图应与恢复点快照一致（名称、SQL SECURITY、定义）："
+                f"快照 {len(drill.views(PITR_DB))} 个，新库 {len(restored_views)} 个")
+
+        # RS-18：恢复点之前写入的科研项目随库恢复
+        drill.ok(
+            drill.row_count(db_name, "rs_project", f"WHERE code = '{RESEARCH_PROJECT_CODE}'") == 1,
+            "新库应保留恢复点之前写入的科研项目（研究数据未随库恢复）")
+        for table in ("rs_project", "rs_project_member"):
+            drill.ok(
+                drill.row_count(db_name, table) == drill.row_count(PITR_DB, table),
+                f"新库 {table} 行数应与恢复点快照一致")
 
         # 5) 回滚：按 manifest 恢复注册表行
         manifests = sorted((drill.work_dir / "full").glob("**/rollback.env"))

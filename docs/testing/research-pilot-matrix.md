@@ -5,7 +5,7 @@
 
 ## 1. 口径
 
-- **场景 n**：`backend/crdp-server/src/test/java/com/crdp/server/PlatformTenantModuleMySqlIT.java` 研究场景链的第 n 个场景（方法 `researchNN_*`）。一条链按固定顺序跑完 19 个场景，两个租户各走一遍；门控 `CRDP_IT_MYSQL_PORT`，CI 的后端作业与本地同口径。
+- **场景 n**：`backend/crdp-server/src/test/java/com/crdp/server/PlatformTenantModuleMySqlIT.java` 研究场景链的第 n 个场景（方法 `researchNN_*`）。一条链按固定顺序跑完 20 个场景，两个租户各走一遍；门控 `CRDP_IT_MYSQL_PORT`，CI 的后端作业与本地同口径。
 - **走链路**：经医院端 / 平台端 HTTP 接口操作，再用 SQL 直查租户库核对落库结果。
 - **靠结构保证**：只有 SQL 文本、装配或纯函数的断言，没有走 HTTP 链路。
 - 标「RS-17 新增」的是本任务补的用例；其余是 RS-01～RS-16a 已有、本任务逐项核对后引用的。只写了类名的用例在 `backend/*/src/test/java` 下，前端用例在 `frontend/apps/web-hospital/src` 下。
@@ -28,13 +28,14 @@
 | 12 | `research12_statisticsAndExport` | 统计口径、钻取、导出（敏感权限） |
 | 12b | `research12b_differentPlansAreScheduledIndependently` | **RS-17 新增**：不同方案排期、并发提交、普通批量入口看不到研究数据 |
 | 12c | `research12c_otherTenantsObjectsAreInvisible` | **RS-17 新增**：跨租户不混读 |
+| 12d | `research12d_closeAndReopenKeepsResearchData` | **RS-18 新增**：停用后数据仍在，重新开通后可读；排期作业的闸门 |
 | 13 | `research13_reports` | 研究报告与附件按研究隔离 |
 | 14 | `research14_protocolBaselineGuard` | 方案基线的用途校验 |
 | 15 | `research15_memberRevokedAccessShrinks` | 移除成员后访问收窄 |
 | 16 | `research16_moduleCloseImpactCountsActiveEnrollments` | 关闭影响评估带在组人数（RS-16a） |
-| 16b | `research16b_closedModuleRejectsHospitalAccess` | **RS-17 新增**：关闭模块后 40301 |
+| 16b | `research16b_closedModuleRejectsHospitalAccess` | **RS-17 新增**：关闭模块后 40301、菜单收回、闸门关闭 |
 
-场景按依赖排序：12b、12c 用到入组层的夹具（第一名患者、第二研究、方案夹具的表单），须排在清理它们的场景 13、14 之前；15 移除成员、16b 关闭模块之后其余场景都不能再跑，排在最后。
+场景按依赖排序：12b、12c、12d 用到入组层的夹具（第一名患者、第二研究、方案夹具的表单），须排在清理它们的场景 13、14 之前；15 移除成员、16b 关闭模块之后其余场景都不能再跑，排在最后。
 
 ## 3. 六个验收场景的对应
 
@@ -98,7 +99,7 @@
 | 单对象越范围 40400 | 场景 2、6、8 | 非成员访问项目、成员管理 40400；只有 A 范围的医生访问 B 的基线、记录 40400；普通接口 `GET /followup/records/{研究记录}` 40400 |
 | 空范围列表为空 | 场景 15、6 | 撤权后按项目编码检索 total 0；范围医生的入组历史只含项目 A |
 | 缺操作权限 40300 | 场景 2、6、12 | 授权前 40300；无权限的医生访问可入组方案、入组历史、联系记录、导入 40300；统计与未放开的导出 40300 |
-| 开关关闭 40301 | 场景 1；场景 16b（RS-17 新增） | 开通前 40301；平台端关闭模块后项目检索、详情、方案列表、入组历史一律 40301，菜单收回「科研项目」，`rs_enrollment` 行数不变 |
+| 开关关闭 40301 | 场景 1；场景 16b（RS-17 新增）；场景 12d（RS-18 新增） | 开通前 40301；平台端关闭模块后项目检索、详情、方案列表、入组历史一律 40301，菜单收回「科研项目」，数据行数不变；重新开通后原样可读 |
 | 前端 | `components/notify/notice-bell-logic.spec.ts`、`views/research/record/record-editor.spec.ts`、`views/research/participation/logic.spec.ts` | 40400 统一提示「任务不存在或无权访问」；记录页收到 40400 后清空标题与表单；模块关闭时页签与直达参数失效 |
 
 ### 3.6 跨租户与回归
@@ -123,7 +124,7 @@
 | 报告单 | `ReportInboxIT`、`ReportViewerIT`、`GoliveSmokeIT` |
 | 既有权限与脱敏 | `DataScopeGuardTest`、`DataScopeRuntimeChainTest`、`EffectivePermissionIT`、`PermissionScopeMaskingIT`、`PatientPlaintextIT`、`PolicyMaskedSerializerTest`、`SensitiveValueMaskerTest` |
 | 租户隔离 | `TenantRoutingDataSourceTest`、`TenantContextChainTest`、`TenantContextTaskDecoratorTest` |
-| 存量库与新开通的租户 | `TenantExistingDatabaseUpgradeMySqlIT`（升级后 legacy 视图的行、列不变，`rs_*` 表为 0 行）、`TenantBOnboardingMySqlIT`、`PlatformModuleRegistryMySqlIT` |
+| 存量库与新开通的租户 | `TenantExistingDatabaseUpgradeMySqlIT`（升级后 legacy 视图的行、列不变，`rs_*` 表为 0 行）、`ResearchUpgradeRecoveryMySqlIT`（存量库升级、升级中途失败后的恢复、恢复出来的旧库再升级；见[升级与恢复演练](research-upgrade-recovery-rehearsal.md)）、`TenantBOnboardingMySqlIT`、`PlatformModuleRegistryMySqlIT` |
 
 普通随访读写不直接查基表的约束由 `python3 scripts/check_legacy_view_usage.py` 在 CI 拦截；逐个入口的核对结论见[科研需求](../requirements/research-saas.md)「入口核对结果」。
 
