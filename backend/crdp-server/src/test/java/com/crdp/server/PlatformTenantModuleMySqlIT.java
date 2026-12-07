@@ -39,11 +39,11 @@ import org.springframework.test.context.ActiveProfiles;
  *   <li>模块级配置：默认取模块定义、租户覆盖、未知配置项 40001、未开通 40901；
  *   <li>开通记录（PLT-MOD-009）与权限控制（无 platform:tenant:module:open 40300）；
  *   <li>新建向导带 modules：base + followup 落 OPEN、配置初始化、菜单可见。
- *   <li>科研模块（F2 拆分后的 19 个按序场景，见「科研场景链」；验收场景与用例的对应见
+ *   <li>科研模块（F2 拆分后的 20 个按序场景，见「科研场景链」；验收场景与用例的对应见
  *       docs/testing/research-pilot-matrix.md）：开通与建项、成员授权、方案版本、入组、基线、排期与范围、通知、记录、联系、导入（在普通导入开关
  *       wide_import
  *       关闭的情况下跑通，RS-16a）、对比、统计与导出（敏感权限，须平台放开）、不同方案排期与普通批量入口看不到研究数据（RS-17）、跨租户不混读（RS-17）、报告、方案基线用途校验、移除成员、关闭影响评估带在组人数（RS-16a）、关闭模块后
- *       40301（RS-17）。
+ *       40301（RS-17）；停用后数据仍在、重新开通后可读（RS-18，场景 12d）。
  * </ol>
  *
  * <p>门控 CRDP_IT_MYSQL_PORT（docker compose 的 MySQL 与 Redis），自建自清（恢复模块状态、删除本 IT 的 开通记录 / 审计 /
@@ -72,6 +72,7 @@ class PlatformTenantModuleMySqlIT {
     @Autowired private com.crdp.followup.task.app.ResearchTaskSchedulingService researchScheduling;
 
     @Autowired private com.crdp.followup.notice.app.NotifyEventSubscriber notifyEvents;
+    @Autowired private com.crdp.followup.notice.app.ResearchNoticeService researchNotices;
 
     private static JdbcTemplate connect() {
         if (platform == null) {
@@ -649,15 +650,15 @@ class PlatformTenantModuleMySqlIT {
 
     // ---------------------------------------------------------------- 科研场景链（F2）
     //
-    // 原先是一条约 2100 行的用例，把当时的 15 个场景层层嵌套在一个方法里；RS-16a、RS-17 追加了 4 个（16、12b、12c、16b）。
+    // 原先是一条约 2100 行的用例，把当时的 15 个场景层层嵌套在一个方法里；RS-16a～RS-18 追加了 5 个（16、12b、12c、12d、16b）。
     // 拆分后各场景按 @Order 顺序执行、在两个演示租户上各跑一遍，共用 ResearchFlow 里保存的前置状态：前一个场景写入，
     // 后一个场景读取。原有场景的先后不变（方案场景尾部的基线校验排在入组 → 报告之后），断言原样保留；追加的场景
-    // 按各自用到的夹具插在中间（12b、12c 用入组层的夹具，排在清掉它的 13、14 之前；16b 关闭模块，排最后）。
+    // 按各自用到的夹具插在中间（12b、12c、12d 用入组层的夹具，排在清掉它的 13、14 之前；16b 关闭模块，排最后）。
     //
     // 每一层的清理仍在原先 finally 的位置：场景 12 之后收回放开的导出权限、场景 13 之后清入组数据、场景 14 之后
     // 清方案夹具、场景 15 之后清菜单授权，所以后面的场景看到的状态与原先相同（例如场景 15 里管理员按项目编码
     // 搜索只会命中项目 A——项目 B 的编码也含这个关键字，但它已经删掉了）。追加的场景各自在 finally 里清掉自己的
-    // 夹具（第二名患者、两份计划与方案、临时改的项目名）。中途失败没执行到的清理、关闭模块和删项目由
+    // 夹具（第二名患者、两份计划与方案、临时改的项目名），12d 关闭模块后当场重新开通。中途失败没执行到的清理、关闭模块和删项目由
     // cleanResearchData 兜底：清理都按主键删除，重复执行没有副作用。
 
     /** 科研场景链的前置状态（每个演示租户一份），字段按产出它的场景分组。 */
@@ -1893,9 +1894,77 @@ class PlatformTenantModuleMySqlIT {
                 });
     }
 
-    /** 场景 13：研究报告与附件按研究隔离，上传、归档、映射、下载都校验授权；入组这一层到此结束。 */
+    /**
+     * 场景 12d（RS-18，验收「停用后已写研究数据仍可恢复」）：平台端关闭科研模块后数据一条不动、医院端读不到、排期作业的闸门关上；
+     * 重新开通后不做任何补录，项目成员看到的入组历史、任务、记录、基线、项目与方案同关闭前一致，闸门重新打开。 须排在方案 13
+     * 之前：那一场景结束时清掉入组层的夹具，这里正要用它们证明「数据还在」。
+     */
     @Test
     @Order(24)
+    void research12d_closeAndReopenKeepsResearchData() {
+        forEachFlow(
+                "场景 12d 停用后数据仍在",
+                f -> {
+                    // 管理员此时是两个项目的成员，有记录与基线权限；场景 15 才移除
+                    String member = f.admin;
+                    String prefix = f.prefix;
+                    Map<String, Integer> rows = researchRows(prefix);
+                    // 夹具此时有研究数据，下面的「行数不变」不是空转
+                    assertTrue(rows.get("rs_enrollment") > 0, "入组层的夹具应在：" + rows);
+                    assertTrue(rows.get("研究任务") > 0 && rows.get("研究记录") > 0, "研究任务与记录应在：" + rows);
+                    Map<String, Object> seen = whatTheMemberSees(f, member);
+                    assertTrue(jobGateOpen(f), "模块开通时排期作业的闸门是开的");
+
+                    var closed =
+                            post(
+                                    Map.of("reason", "科研试点暂停（示例）"),
+                                    "/api/platform/tenants/"
+                                            + f.tenantId
+                                            + "/modules/research/close",
+                                    loginPlatform("platform.admin"));
+                    assertEquals(0, code(closed), closed.toString());
+                    assertEquals("CLOSED", data(closed).get("status"));
+                    for (String path :
+                            List.of(f.search, f.detail, f.detail + "/protocols", f.history)) {
+                        assertEquals(
+                                40301,
+                                code(request(HttpMethod.GET, path, member, null)),
+                                "模块关闭后科研接口应 40301：" + path);
+                    }
+                    assertFalse(jobGateOpen(f), "模块关闭时排期作业的闸门是关的");
+                    assertTrue(
+                            researchScheduling
+                                    .runForDate(
+                                            java.time.LocalDate.now(
+                                                    java.time.ZoneId.of("Asia/Shanghai")))
+                                    .stream()
+                                    .allMatch(com.crdp.framework.job.TenantJobResult::success),
+                            "闸门关着时作业按正常跳过记成功");
+                    assertEquals(rows, researchRows(prefix), "关闭不动数据，作业也没有新增研究任务");
+
+                    var reopened =
+                            post(
+                                    Map.of("reason", "科研试点恢复（示例）"),
+                                    "/api/platform/tenants/"
+                                            + f.tenantId
+                                            + "/modules/research/open",
+                                    loginPlatform("platform.admin"));
+                    assertEquals(0, code(reopened), reopened.toString());
+                    assertEquals("OPEN", data(reopened).get("status"));
+                    assertEquals("CLOSED", data(reopened).get("previousStatus"));
+                    assertTrue(jobGateOpen(f), "重新开通后排期作业的闸门重新打开");
+                    assertEquals(rows, researchRows(prefix), "重新开通不补录、不改数据");
+                    assertEquals(seen, whatTheMemberSees(f, member), "重新开通后项目成员看到的内容与关闭前一致");
+                    assertTrue(
+                            menuTitles(request(HttpMethod.GET, "/api/hospital/menus", member, null))
+                                    .contains("科研项目"),
+                            "重新开通后菜单恢复科研项目");
+                });
+    }
+
+    /** 场景 13：研究报告与附件按研究隔离，上传、归档、映射、下载都校验授权；入组这一层到此结束。 */
+    @Test
+    @Order(25)
     void research13_reports() {
         forEachFlow(
                 "场景 13 研究报告",
@@ -1917,7 +1986,7 @@ class PlatformTenantModuleMySqlIT {
 
     /** 场景 14：已存在但用途不同的表单、未发布的版本都不能作为方案基线（原方案场景的尾部）；方案这一层到此结束。 */
     @Test
-    @Order(25)
+    @Order(26)
     void research14_protocolBaselineGuard() {
         forEachFlow(
                 "场景 14 方案基线用途校验",
@@ -2466,7 +2535,7 @@ class PlatformTenantModuleMySqlIT {
 
     /** 场景 15（最后执行，移除成员后其他场景都没法跑）：成员列表、移除成员、访问同步收窄。 */
     @Test
-    @Order(26)
+    @Order(27)
     void research15_memberRevokedAccessShrinks() {
         forEachFlow(
                 "场景 15 移除项目成员",
@@ -2512,7 +2581,7 @@ class PlatformTenantModuleMySqlIT {
 
     /** 场景 16（RS-16a）：场景链结束后再核对一次关闭影响评估的在组人数（退出、再入组的增减都要反映）。 */
     @Test
-    @Order(27)
+    @Order(28)
     void research16_moduleCloseImpactCountsActiveEnrollments() {
         forEachFlow(
                 "场景 16 关闭影响评估带在组人数",
@@ -2539,18 +2608,20 @@ class PlatformTenantModuleMySqlIT {
                 });
     }
 
-    /** 场景 16b（RS-17，验收「开关关闭 40301」）：平台端关闭科研模块后，医院端科研接口一律 40301、菜单收回；数据与角色授权保留。 */
+    /** 场景 16b（RS-17，验收「开关关闭 40301」）：平台端关闭科研模块后，医院端科研接口一律 40301、菜单收回、排期作业的闸门关上；数据与角色授权保留。 */
     @Test
-    @Order(28)
+    @Order(29)
     void research16b_closedModuleRejectsHospitalAccess() {
         forEachFlow(
                 "场景 16b 关闭科研模块",
                 f -> {
                     String doctor = f.doctor;
-                    long enrollments =
-                            root.queryForObject(
-                                    "SELECT COUNT(*) FROM " + f.prefix + "rs_enrollment",
-                                    Long.class);
+                    // 入组层的数据已在前面的场景里清掉，这里还留着项目与成员
+                    Map<String, Integer> rows = researchRows(f.prefix);
+                    assertTrue(
+                            rows.get("rs_project") > 0 && rows.get("rs_project_member") > 0,
+                            "项目与成员应在：" + rows);
+                    assertTrue(jobGateOpen(f));
                     var closed =
                             post(
                                     Map.of("reason", "科研试点暂停（示例）"),
@@ -2572,12 +2643,9 @@ class PlatformTenantModuleMySqlIT {
                             menuTitles(request(HttpMethod.GET, "/api/hospital/menus", doctor, null))
                                     .contains("科研项目"),
                             "关闭后菜单应收回科研项目");
+                    assertFalse(jobGateOpen(f), "模块关闭时排期作业的闸门是关的");
                     // 只收回菜单与接口：数据保留
-                    assertEquals(
-                            enrollments,
-                            root.queryForObject(
-                                    "SELECT COUNT(*) FROM " + f.prefix + "rs_enrollment",
-                                    Long.class));
+                    assertEquals(rows, researchRows(f.prefix), "关闭不动数据");
                 });
     }
 
@@ -2684,6 +2752,65 @@ class PlatformTenantModuleMySqlIT {
     /** 场景 12c：项目名是否带本院的租户标记（场景里给本院项目临时改的名）。 */
     private static boolean carriesOwnMark(ResearchFlow f, Object name) {
         return name != null && String.valueOf(name).contains("·" + f.tenant + "（示例）");
+    }
+
+    /** 场景 12d：项目成员经医院端接口看到的研究内容（入组历史、任务、记录、基线、项目与方案），关闭前后逐项比对。 */
+    private Map<String, Object> whatTheMemberSees(ResearchFlow f, String token) {
+        Map<String, Object> seen = new java.util.TreeMap<>();
+        Map<String, String> paths =
+                Map.of(
+                        "入组历史", f.history,
+                        "任务", f.a + "/tasks",
+                        "记录", f.a + "/records",
+                        "基线", f.history + "/" + f.rejoined + "/baseline",
+                        "项目", f.detail,
+                        "方案", f.detail + "/protocols");
+        for (Map.Entry<String, String> path : paths.entrySet()) {
+            Map<String, Object> response = request(HttpMethod.GET, path.getValue(), token, null);
+            assertEquals(0, code(response), path.getKey() + "：" + response);
+            seen.put(path.getKey(), data(response));
+        }
+        return seen;
+    }
+
+    /** 场景 12d、16b：科研相关的行数——科研自己的表，以及基表里带研究归属的任务、记录、入组、报告单、附件和研究任务的站内信。 */
+    private Map<String, Integer> researchRows(String prefix) {
+        Map<String, Integer> rows = new java.util.TreeMap<>();
+        for (String table :
+                List.of(
+                        "rs_project",
+                        "rs_project_member",
+                        "rs_protocol",
+                        "rs_enrollment",
+                        "rs_baseline_section",
+                        "rs_baseline_lock",
+                        "rs_contact_log")) {
+            rows.put(
+                    table,
+                    root.queryForObject("SELECT COUNT(*) FROM " + prefix + table, Integer.class));
+        }
+        Map<String, String> owned =
+                Map.of(
+                        "研究任务", "fu_task WHERE research_enrollment_id IS NOT NULL",
+                        "研究记录", "fu_record WHERE research_enrollment_id IS NOT NULL",
+                        "研究入组", "fu_enrollment WHERE research_enrollment_id IS NOT NULL",
+                        "研究报告单", "rpt_report WHERE research_enrollment_id IS NOT NULL",
+                        "研究附件", "sys_file WHERE research_enrollment_id IS NOT NULL",
+                        "研究站内信", "ntf_message WHERE research_task_id IS NOT NULL");
+        for (Map.Entry<String, String> entry : owned.entrySet()) {
+            rows.put(
+                    entry.getKey(),
+                    root.queryForObject(
+                            "SELECT COUNT(*) FROM " + prefix + entry.getValue(), Integer.class));
+        }
+        return rows;
+    }
+
+    /** 排期作业的闸门（ResearchNoticeService.openForJob）：科研与随访两个模块都开通才开；作业体在租户上下文里读它。 */
+    private boolean jobGateOpen(ResearchFlow f) {
+        return Boolean.TRUE.equals(
+                com.crdp.framework.tenant.TenantContext.callAsTenant(
+                        f.tenantId, f.tenant, () -> researchNotices.openForJob()));
     }
 
     /** 场景链结束（或中断）后的兜底清理：顺序与原先各层 finally 由内到外一致，一个租户清理失败不影响其余租户。 */

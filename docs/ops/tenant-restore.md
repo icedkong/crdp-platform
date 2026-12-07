@@ -100,6 +100,11 @@ scripts/restore_tenant.sh \
 - [ ] 医院端用该院账号登录成功；其他医院（另选一家）登录不受影响。
 - [ ] 恢复点核对：抽查恢复点**之前**写入的患者 / 随访记录存在、行数与恢复点快照一致；
       恢复点**之后**写入的数据在新库不可见（脚本行数比对 + `--source-db` 快照已保证，人工抽查复核）。
+- [ ] 视图随库恢复且定义不变：`fu_legacy_*` / `rpt_legacy_*` 这些 legacy 视图与科研的授权视图都在，
+      `SQL SECURITY` 仍是 INVOKER，定义与恢复点快照一致。行数比对只数基表，视图另核对（RS-18；本地演练已覆盖，见 §8）。
+      legacy 视图丢了，普通随访入口会直接查不到普通数据。
+- [ ] 科研的数据行随库恢复：`rs_*` 表与基表里带研究归属的行（任务、记录、入组、报告单）和恢复点快照一致；
+      模块停用期间写入的行同样算（RS-18）。
 - [ ] 审计链完整：租户库 `aud_log` 链值在恢复点处连续（E08 验链作业当日 SUCCESS，或人工验链 SQL）；
       审计只读触发器仍生效（对 `aud_log` 的 UPDATE 被拒绝）。
 - [ ] 明文查看、报告单预览水印、导出等敏感路径冒烟（用虚构测试数据）。
@@ -147,3 +152,7 @@ scripts/restore_tenant.sh --rollback <工作目录>/rollback.env --yes \
 CI 与本地验证命令一致：先 `docker compose up -d --wait` 并启动一次应用完成租户库迁移，再执行
 `python3 scripts/check_restore_script.py --drill`。生产 rds 模式与演练 local-drill 模式共用同一
 套导出 / 导入 / 切换代码路径，仅「恢复源」不同（PITR 临时实例 vs 本地快照库）。
+
+RS-18 起演练多核对两件事：新库的视图（名称、`SQL SECURITY`、定义摘要）与恢复点快照逐个一致，且含 legacy 视图；
+演练前在生产库副本里写入的虚构科研项目（`RSTCHECK-RS18`，带负责人）出现在恢复出的新库里。升级、失败恢复与停用后重新开通的演练见
+`docs/testing/research-upgrade-recovery-rehearsal.md`。
