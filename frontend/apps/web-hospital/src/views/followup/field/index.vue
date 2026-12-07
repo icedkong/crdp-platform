@@ -1,24 +1,35 @@
 <script lang="ts" setup>
-import type { FieldDictLogView, FormFieldDef, FormSummary } from '@crdp/api';
+import type {
+  FieldDictLogView,
+  FormFieldDef,
+  FormOptionSetView,
+  FormSchemaCategory,
+  FormSummary,
+} from '@crdp/api';
 
-import type { FieldEditModel } from './logic';
+import type { FieldCreateModel, FieldEditModel } from './logic';
 
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
 import {
+  CREATABLE_FIELD_TYPES,
   fieldDictStatusText,
+  fieldHasNumericMetadata,
   fieldRangeText,
   fieldStorageText,
+  formAcceptsNewFields,
   formFieldTypeText,
   formUsageText,
+  isOptionFieldType,
   matchFieldKeyword,
 } from '@crdp/api';
 import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Empty,
   Form,
   FormItem,
@@ -28,6 +39,8 @@ import {
   Modal,
   Pagination,
   Popconfirm,
+  Radio,
+  RadioGroup,
   Result,
   Select,
   SelectOption,
@@ -36,23 +49,39 @@ import {
   Table,
   Tag,
   Textarea,
+  Tooltip,
 } from 'ant-design-vue';
 
 import {
+  createFormField,
+  fetchFormSchema,
   listFormFieldLogs,
   listFormFields,
+  listFormOptionSets,
   listForms,
+  publishForm,
   updateFormField,
 } from '#/api/core/form';
 import { useBreakpoint } from '#/reference/use-breakpoint';
+import { usePermission } from '#/reference/use-permission';
+import { useTenantViewStore } from '#/store';
 
 import {
+  buildFieldCreateRequest,
   buildFieldUpdate,
   buildStatusToggleUpdate,
+  categoryDefaultSortNo,
+  fieldCreateSuccessText,
   isOptionField,
+  newOptionCreateModel,
+  nextOptionCode,
+  publishConfirmText,
+  publishSuccessText,
   statusActionText,
   summarizeFieldChange,
+  toFieldCreateModel,
   toFieldEditModel,
+  validateFieldCreateModel,
   validateFieldEditModel,
 } from './logic';
 
@@ -64,8 +93,23 @@ defineOptions({ name: 'FollowupField' });
  * 字段可启停（停用不删除）。显示名与编码分离——表格同时展示稳定键、字段编码与显示名，
  * 选项显示「编码 · 显示名」。键、编码、类型、硬范围、敏感标记、存储方式不可改。仅桌面 / 平板。
  * E11-T08 / A-FLD-009、C-FLD-009：每个字段可查变更记录（前后值、操作人、时间）。
+ * RS-28（pages.md §10.1）：「新建字段」只对平台侧开放（followup:field:create 是敏感权限，医院用户默认没有；
+ * 租户视角按代为配置合成显隐），稳定键与字段编码由系统生成；「发布新版本」把字典里的新建与调整固化进表单。
  */
 const { isMobile } = useBreakpoint();
+const { hasPermission } = usePermission();
+const tenantViewStore = useTenantViewStore();
+
+const canCreate = computed(() => hasPermission('followup:field:create'));
+const canPublish = computed(() => hasPermission('followup:field:edit'));
+const selectedFormSummary = computed(() =>
+  forms.value.find((form) => form.code === selectedForm.value),
+);
+/** 表单没有任何 JSON 存储的字段（全是系统绑定项）时不能新建：值没有地方保存。 */
+const acceptsCreate = computed(() => formAcceptsNewFields(fields.value));
+const enabledCount = computed(
+  () => fields.value.filter((field) => field.status === 'ENABLED').length,
+);
 
 const loading = ref(false);
 const loadError = ref('');
@@ -102,6 +146,23 @@ const editForm = reactive<FieldEditModel>(
     type: 'text',
   }),
 );
+
+// RS-28：新建字段与发布新版本
+const createOpen = ref(false);
+const createErrors = ref<string[]>([]);
+const creating = ref(false);
+/** 表单的全部分类（取自表单模板，含还没有字段的分类）。 */
+const schemaCategories = ref<FormSchemaCategory[]>([]);
+const optionSets = ref<FormOptionSetView[]>([]);
+const createForm = reactive<FieldCreateModel>(toFieldCreateModel('', 10));
+const createOptionField = computed(() => isOptionFieldType(createForm.type));
+const createNumeric = computed(() => fieldHasNumericMetadata(createForm.type));
+const reusedSet = computed(() =>
+  optionSets.value.find((set) => set.code === createForm.optionSetCode),
+);
+const publishOpen = ref(false);
+const publishing = ref(false);
+const publishError = ref('');
 
 const columns = [
   { dataIndex: 'label', key: 'label', title: '显示名' },
@@ -250,6 +311,120 @@ async function submitEdit() {
   }
 }
 
+// ---------------------------------------------------------------- 新建字段（RS-28）
+
+async function openCreate() {
+  if (!selectedForm.value) return;
+  createErrors.value = [];
+  Object.assign(createForm, toFieldCreateModel(selectedCategory.value, 10));
+  createOpen.value = true;
+  try {
+    const schema = await fetchFormSchema(selectedForm.value);
+    schemaCategories.value = schema.categories;
+    if (
+      !schema.categories.some((item) => item.key === createForm.categoryKey)
+    ) {
+      createForm.categoryKey = schema.categories[0]?.key ?? '';
+    }
+    createForm.sortNo = categoryDefaultSortNo(
+      fields.value,
+      createForm.categoryKey,
+    );
+  } catch (error) {
+    createErrors.value = [
+      error instanceof Error ? error.message : String(error),
+    ];
+  }
+}
+
+// 选项集目录只在用到时加载一次（选了选项型才需要）
+watch(createOptionField, (optionField) => {
+  if (optionField && optionSets.value.length === 0) {
+    void loadOptionSets();
+  }
+});
+
+async function loadOptionSets() {
+  try {
+    optionSets.value = await listFormOptionSets();
+  } catch (error) {
+    optionSets.value = [];
+    message.error(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** InputNumber 回传 string | number（清空时不回传）：新建模型里统一存 number | null。 */
+function toModelNumber(value: unknown): null | number {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function addCreateOptionRow() {
+  createForm.options.push(
+    newOptionCreateModel(nextOptionCode(createForm.options)),
+  );
+}
+
+async function submitCreate() {
+  createErrors.value = validateFieldCreateModel(
+    createForm,
+    schemaCategories.value.map((category) => category.key),
+  );
+  if (createErrors.value.length > 0) return;
+  creating.value = true;
+  try {
+    const created = await createFormField(
+      buildFieldCreateRequest(selectedForm.value, createForm),
+    );
+    createOpen.value = false;
+    message.success(fieldCreateSuccessText(created.label, created.key));
+    // 当前的分类筛选不是新字段所在分类时清除筛选，让新字段出现在列表里
+    if (
+      selectedCategory.value &&
+      selectedCategory.value !== created.categoryKey
+    ) {
+      selectedCategory.value = '';
+    }
+    await loadFields();
+  } catch (error) {
+    createErrors.value = [
+      error instanceof Error ? error.message : String(error),
+    ];
+  } finally {
+    creating.value = false;
+  }
+}
+
+// ---------------------------------------------------------------- 发布新版本（RS-28）
+
+function openPublish() {
+  publishError.value = '';
+  publishOpen.value = true;
+}
+
+async function submitPublish() {
+  const form = selectedFormSummary.value;
+  if (!form) return;
+  publishing.value = true;
+  try {
+    const result = await publishForm(form.code);
+    publishOpen.value = false;
+    message.success(
+      publishSuccessText(result.name, result.version, result.fieldCount),
+    );
+    await loadForms();
+  } catch (error) {
+    publishError.value = `操作失败：${error instanceof Error ? error.message : String(error)}`;
+    // 例如 40900：版本已被他人更新，刷新后确认框里显示新的当前版本
+    await loadForms();
+  } finally {
+    publishing.value = false;
+  }
+}
+
 async function openLogs(row: FormFieldDef) {
   logsField.value = row;
   logsOpen.value = true;
@@ -341,6 +516,35 @@ async function toggleStatus(row: FormFieldDef) {
           style="width: 260px"
         />
         <Button :loading="loading" @click="reload">刷新</Button>
+        <span v-if="selectedFormSummary" class="version-hint">
+          当前版本 v{{ selectedFormSummary.currentVersion }} ·
+          字典里的新建与调整要发布后才进入表单
+        </span>
+        <div class="filter-actions">
+          <Button
+            v-if="canPublish"
+            :disabled="!selectedFormSummary"
+            @click="openPublish"
+          >
+            发布新版本
+          </Button>
+          <Tooltip
+            v-if="canCreate"
+            :title="
+              acceptsCreate ? '' : '该表单的字段全部是系统绑定项，不能新建字段'
+            "
+          >
+            <span>
+              <Button
+                type="primary"
+                :disabled="!selectedFormSummary || !acceptsCreate"
+                @click="openCreate"
+              >
+                新建字段
+              </Button>
+            </span>
+          </Tooltip>
+        </div>
       </div>
 
       <Alert
@@ -354,8 +558,16 @@ async function toggleStatus(row: FormFieldDef) {
       <Spin :spinning="loading">
         <Empty
           v-if="fields.length === 0 && !loading && !loadError"
-          description="暂无字段（示例租户由迁移预置；正式字段由实施导入）"
-        />
+          :description="
+            canCreate
+              ? '暂无字段 · 新建字段后发布新版本'
+              : '暂无字段（示例租户由迁移预置；正式字段由实施新建或导入）'
+          "
+        >
+          <Button v-if="canCreate" type="primary" @click="openCreate">
+            新建字段
+          </Button>
+        </Empty>
         <template v-else>
           <Table
             :columns="columns"
@@ -567,6 +779,260 @@ async function toggleStatus(row: FormFieldDef) {
     </Modal>
 
     <Modal
+      v-model:open="createOpen"
+      :confirm-loading="creating"
+      title="新建字段"
+      width="800px"
+      ok-text="保存"
+      cancel-text="取消"
+      @ok="submitCreate"
+    >
+      <Alert
+        message="稳定键与字段编码由系统生成，创建后不可修改；保存后在列表里查看。新建的字段要发布新版本后才进入表单。"
+        show-icon
+        type="info"
+        style="margin-bottom: 12px"
+      />
+      <Alert
+        v-if="createErrors.length > 0"
+        :message="createErrors.join('；')"
+        show-icon
+        type="error"
+        style="margin-bottom: 12px"
+      />
+      <Form layout="vertical">
+        <div class="create-grid">
+          <FormItem label="显示名" required class="span-2">
+            <Input
+              v-model:value="createForm.label"
+              :maxlength="128"
+              placeholder="如「吸烟史」，不带编码说明"
+            />
+          </FormItem>
+          <FormItem label="分类" required>
+            <Select
+              v-model:value="createForm.categoryKey"
+              placeholder="选择分类"
+            >
+              <SelectOption
+                v-for="category in schemaCategories"
+                :key="category.key"
+                :value="category.key"
+              >
+                {{ category.label }}
+              </SelectOption>
+            </Select>
+          </FormItem>
+          <FormItem label="类型" required>
+            <Select v-model:value="createForm.type">
+              <SelectOption
+                v-for="type in CREATABLE_FIELD_TYPES"
+                :key="type"
+                :value="type"
+              >
+                {{ formFieldTypeText(type) }}
+              </SelectOption>
+            </Select>
+          </FormItem>
+          <template v-if="createNumeric">
+            <FormItem label="单位">
+              <Input
+                v-model:value="createForm.unit"
+                :maxlength="32"
+                placeholder="如 mm、ml、%"
+              />
+            </FormItem>
+            <FormItem label="小数位">
+              <InputNumber
+                :value="createForm.decimals ?? undefined"
+                @update:value="createForm.decimals = toModelNumber($event)"
+                :max="6"
+                :min="0"
+                :precision="0"
+                style="width: 100%"
+              />
+            </FormItem>
+            <FormItem label="拦截范围" extra="超出不可保存；创建后不可修改">
+              <div class="range-row">
+                <InputNumber
+                  :value="createForm.hardMin ?? undefined"
+                  @update:value="createForm.hardMin = toModelNumber($event)"
+                  placeholder="下限"
+                  style="width: 100%"
+                />
+                <span class="range-sep">–</span>
+                <InputNumber
+                  :value="createForm.hardMax ?? undefined"
+                  @update:value="createForm.hardMax = toModelNumber($event)"
+                  placeholder="上限"
+                  style="width: 100%"
+                />
+              </div>
+            </FormItem>
+            <FormItem
+              label="提示范围"
+              extra="超出黄色提示，可保存；之后可在「编辑」里调整"
+            >
+              <div class="range-row">
+                <InputNumber
+                  :value="createForm.softMin ?? undefined"
+                  @update:value="createForm.softMin = toModelNumber($event)"
+                  placeholder="下限"
+                  style="width: 100%"
+                />
+                <span class="range-sep">–</span>
+                <InputNumber
+                  :value="createForm.softMax ?? undefined"
+                  @update:value="createForm.softMax = toModelNumber($event)"
+                  placeholder="上限"
+                  style="width: 100%"
+                />
+              </div>
+            </FormItem>
+          </template>
+          <FormItem label="必填">
+            <Switch v-model:checked="createForm.required" />
+          </FormItem>
+          <FormItem
+            v-if="tenantViewStore.active"
+            label="敏感字段"
+            extra="不进科研表单、高级检索与随访摘要，变更历史里的值脱敏；创建后不可修改"
+          >
+            <Switch v-model:checked="createForm.sensitive" />
+          </FormItem>
+          <FormItem label="排序">
+            <InputNumber
+              :value="createForm.sortNo ?? undefined"
+              @update:value="createForm.sortNo = toModelNumber($event)"
+              :precision="0"
+              style="width: 100%"
+            />
+          </FormItem>
+          <FormItem label="帮助说明" class="span-4">
+            <Textarea
+              v-model:value="createForm.help"
+              :maxlength="500"
+              :rows="2"
+              placeholder="保留判定口径等说明文字"
+            />
+          </FormItem>
+          <FormItem
+            v-if="createOptionField"
+            class="span-4"
+            label="选项（数据库存编码、页面显示显示名；编码创建后不可改）"
+            required
+          >
+            <RadioGroup v-model:value="createForm.optionSource">
+              <Radio value="new">新建选项集</Radio>
+              <Radio value="existing">沿用已有选项集</Radio>
+            </RadioGroup>
+            <div
+              v-if="createForm.optionSource === 'new'"
+              class="option-list"
+              style="margin-top: 8px"
+            >
+              <div
+                v-for="(option, index) in createForm.options"
+                :key="index"
+                class="option-row"
+              >
+                <InputNumber
+                  :min="0"
+                  :precision="0"
+                  :value="option.code ?? undefined"
+                  placeholder="编码"
+                  @update:value="option.code = toModelNumber($event)"
+                  style="width: 90px"
+                />
+                <Input
+                  v-model:value="option.label"
+                  :maxlength="128"
+                  placeholder="选项显示名"
+                  style="width: 220px"
+                />
+                <InputNumber
+                  :min="0"
+                  :precision="0"
+                  :value="option.ordinal ?? undefined"
+                  placeholder="序数（选填）"
+                  @update:value="option.ordinal = toModelNumber($event)"
+                  style="width: 110px"
+                />
+                <Checkbox v-model:checked="option.exclusive">互斥</Checkbox>
+                <Checkbox v-model:checked="option.needsDetail">
+                  需补充说明
+                </Checkbox>
+                <Button
+                  danger
+                  size="small"
+                  type="link"
+                  @click="createForm.options.splice(index, 1)"
+                >
+                  删除
+                </Button>
+              </div>
+              <Button size="small" type="dashed" @click="addCreateOptionRow">
+                新增选项
+              </Button>
+            </div>
+            <template v-else>
+              <Select
+                v-model:value="createForm.optionSetCode"
+                placeholder="选择已有选项集"
+                style="width: 100%"
+              >
+                <SelectOption
+                  v-for="set in optionSets"
+                  :key="set.code"
+                  :value="set.code"
+                >
+                  {{ set.name }}（{{ set.code }}）
+                </SelectOption>
+              </Select>
+              <div v-if="reusedSet" class="cell-sub">
+                选项：{{
+                  reusedSet.options
+                    .map((option) => `${option.code}=${option.label}`)
+                    .join('、')
+                }}
+              </div>
+            </template>
+          </FormItem>
+        </div>
+      </Form>
+    </Modal>
+
+    <Modal
+      v-model:open="publishOpen"
+      :confirm-loading="publishing"
+      :title="
+        selectedFormSummary
+          ? `发布新版本：${selectedFormSummary.name}`
+          : '发布新版本'
+      "
+      ok-text="发布"
+      cancel-text="取消"
+      width="520px"
+      @ok="submitPublish"
+    >
+      <Alert
+        v-if="publishError"
+        :message="publishError"
+        show-icon
+        type="error"
+        style="margin-bottom: 12px"
+      />
+      <p class="publish-text">
+        {{
+          publishConfirmText(
+            selectedFormSummary?.currentVersion ?? 0,
+            enabledCount,
+          )
+        }}
+      </p>
+    </Modal>
+
+    <Modal
       v-model:open="logsOpen"
       :title="
         logsField
@@ -626,9 +1092,39 @@ async function toggleStatus(row: FormFieldDef) {
   margin-left: 0;
 }
 
+.filter-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.version-hint {
+  font-size: 12px;
+  color: rgb(0 0 0 / 45%);
+}
+
 .cell-sub {
   font-size: 12px;
   color: rgb(0 0 0 / 45%);
+}
+
+.create-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+.span-2 {
+  grid-column: span 2;
+}
+
+.span-4 {
+  grid-column: span 4;
+}
+
+.publish-text {
+  margin: 0;
 }
 
 .pager {

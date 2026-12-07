@@ -36,6 +36,10 @@ public interface FormFieldMapper {
             """)
     FormRow findForm(@Param("code") String code);
 
+    /** 新建字段前排他锁（RS-28）：稳定键按「表单内最大序号加 1」生成，锁住表单行让同一表单的并发新建串行， 生成的键不重复。须在事务内调用。 */
+    @Select("SELECT code FROM fe_form WHERE code = #{code} FOR UPDATE")
+    String lockForm(@Param("code") String code);
+
     // ---------------------------------------------------------------- fe_field
 
     /** 表单下的字段（categoryKey 可空 = 全部分类），按分类与排序号。 */
@@ -99,9 +103,7 @@ public interface FormFieldMapper {
             @Param("status") String status,
             @Param("updatedBy") Long updatedBy);
 
-    /**
-     * 新增字段（E11-T09 导入）：全列写入，字段由实施批量录入（E23-T01 / C 字段字典）而不是页面手工建。 键、编码、类型、敏感标记、存储方式只在此处落定，创建后不可改。
-     */
+    /** 新增字段（E11-T09 导入、RS-28 界面新建）：全列写入。键、编码、类型、敏感标记、存储方式只在此处落定， 创建后不可改。 */
     @Insert(
             """
             INSERT INTO fe_field
@@ -175,6 +177,10 @@ public interface FormFieldMapper {
     /** 单个选项集定义（E11-T09 导入自动建集前查重）。 */
     @Select("SELECT id, code, name FROM fe_option_set WHERE code = #{code}")
     OptionSetRow findOptionSet(@Param("code") String code);
+
+    /** 本院全部选项集，按编码排序（RS-28 新建字段时「沿用已有选项集」的目录）。 */
+    @Select("SELECT id, code, name FROM fe_option_set ORDER BY code")
+    List<OptionSetRow> findOptionSets();
 
     /** 新建选项集（E11-T09 导入：集不存在时自动创建，名称先取编码，后续随字典维护调整）。 */
     @Insert("INSERT INTO fe_option_set (code, name) VALUES (#{code}, #{name})")

@@ -174,6 +174,9 @@ public class FieldDictionaryService {
             String status,
             List<OptionUpdate> options) {}
 
+    /** 选项集目录行（RS-28）：编码、名称与全部选项（含停用标记），新建字段沿用已有选项集时选。 */
+    public record OptionSetView(String code, String name, List<OptionView> options) {}
+
     /** 字段字典变更记录行（A-FLD-009、C-FLD-009：前后值、操作人、时间；倒序）。 */
     public record FieldLogView(
             long id,
@@ -211,6 +214,35 @@ public class FieldDictionaryService {
         List<FieldView> views = new ArrayList<>();
         for (FieldRow row : mapper.findFields(formCode, categoryKey)) {
             views.add(toView(row, form.name(), categoryLabels));
+        }
+        return views;
+    }
+
+    /** 选项集目录（RS-28，GET /option-sets）：本院全部选项集及其选项，选项一轮查回后按集分组。 */
+    public List<OptionSetView> optionSets() {
+        List<FormFieldMapper.OptionSetRow> sets = mapper.findOptionSets();
+        if (sets.isEmpty()) {
+            return List.of();
+        }
+        List<String> codes = sets.stream().map(FormFieldMapper.OptionSetRow::code).toList();
+        Map<String, List<OptionView>> bySet = new LinkedHashMap<>();
+        for (OptionRow option : mapper.findOptionsBySetCodes(codes)) {
+            bySet.computeIfAbsent(option.setCode(), key -> new ArrayList<>())
+                    .add(
+                            new OptionView(
+                                    option.optionCode(),
+                                    option.label(),
+                                    option.ordinal(),
+                                    option.exclusive(),
+                                    option.needsDetail(),
+                                    option.sortNo(),
+                                    option.status()));
+        }
+        List<OptionSetView> views = new ArrayList<>();
+        for (FormFieldMapper.OptionSetRow set : sets) {
+            views.add(
+                    new OptionSetView(
+                            set.code(), set.name(), bySet.getOrDefault(set.code(), List.of())));
         }
         return views;
     }
@@ -349,7 +381,8 @@ public class FieldDictionaryService {
 
     // ---------------------------------------------------------------- 内部
 
-    private FormRow requireForm(String formCode) {
+    /** 表单必须存在（40400）；界面新建（RS-28）共用。 */
+    FormRow requireForm(String formCode) {
         if (formCode == null || formCode.isBlank()) {
             throw bad("表单编码不能为空");
         }
@@ -365,7 +398,8 @@ public class FieldDictionaryService {
                 .orElseThrow(() -> new IllegalStateException("未知字段类型：" + code));
     }
 
-    private FieldView toView(FieldRow row, String formName, Map<String, String> categoryLabels) {
+    /** 字段行 → 视图（选项按选项集加载）；界面新建（RS-28，{@link FieldCreateService}）落库后也经这里出视图。 */
+    FieldView toView(FieldRow row, String formName, Map<String, String> categoryLabels) {
         List<OptionView> options = List.of();
         if (row.optionSetCode() != null) {
             List<OptionView> loaded = new ArrayList<>();
@@ -411,7 +445,7 @@ public class FieldDictionaryService {
     }
 
     /** fe_form.categories（[{key,label,sortNo}]）→ key→label；脏数据时回落用 key 本身。 */
-    private Map<String, String> categoryLabels(FormRow form) {
+    Map<String, String> categoryLabels(FormRow form) {
         Map<String, String> labels = new LinkedHashMap<>();
         JsonNode node = readTree(form.categories());
         if (node != null && node.isArray()) {

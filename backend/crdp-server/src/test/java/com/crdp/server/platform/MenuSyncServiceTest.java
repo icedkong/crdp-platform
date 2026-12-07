@@ -352,6 +352,18 @@ class MenuSyncServiceTest {
                         "followup:field:edit",
                         50,
                         "ENABLED"),
+                // RS-28 新建字段按钮：挂在字段字典（37）下（平台库 V125 同构；敏感权限，不进授权范围模板）
+                manifestRow(
+                        235L,
+                        37L,
+                        "BUTTON",
+                        "新建字段",
+                        null,
+                        null,
+                        null,
+                        "followup:field:create",
+                        10,
+                        "ENABLED"),
                 // E16-T01 报告单设置：followup 菜单挂在 base 的系统设置目录（30）下（平台库 V53 同构）
                 manifestRow(
                         39L,

@@ -83,6 +83,8 @@ export interface FormFieldDef {
   requiredWhen?: ConditionTree | null;
   sensitive: boolean;
   softRange?: FieldRange | null;
+  /** 排序号，小者在前（RS-28 新建字段时算分类末尾的缺省排序）。 */
+  sortNo?: number;
   status: FieldDictStatus;
   storage: FieldStorage;
   type: FormFieldType;
@@ -109,6 +111,49 @@ export interface FormFieldUpdateRequest {
   softRange?: FieldRange | null;
   status: FieldDictStatus;
   unit?: null | string;
+}
+
+/** 新建选项（RS-28）：编码、显示名，带序数 / 互斥 / 需补充说明三个实施标记。 */
+export interface FieldOptionCreate {
+  code: number;
+  exclusive?: boolean;
+  label: string;
+  needsDetail?: boolean;
+  ordinal?: null | number;
+}
+
+/** 可在界面新建的字段类型（RS-28）：没有派生，公式随表单设计器（RS-29）。 */
+export type CreatableFormFieldType = Exclude<FormFieldType, 'derived'>;
+
+/**
+ * 新建字段（POST /api/hospital/form/fields，followup:field:create，RS-28）。稳定键与字段编码由系统
+ * 生成、不上送；单位 / 小数位 / 范围只对 number 生效；选项型给 `optionSetCode`（沿用已有选项集）
+ * 或 `options`（新建选项集）二选一；`sensitive` 只有租户视角代为配置的会话能设。
+ */
+export interface FormFieldCreateRequest {
+  categoryKey: string;
+  decimals?: null | number;
+  formCode: string;
+  hardMax?: null | number;
+  hardMin?: null | number;
+  help?: null | string;
+  label: string;
+  options?: FieldOptionCreate[];
+  optionSetCode?: null | string;
+  required: boolean;
+  sensitive?: boolean;
+  softMax?: null | number;
+  softMin?: null | number;
+  sortNo?: null | number;
+  type: CreatableFormFieldType;
+  unit?: null | string;
+}
+
+/** 选项集目录行（GET /api/hospital/form/option-sets，followup:field:edit；新建字段沿用已有选项集时用）。 */
+export interface FormOptionSetView {
+  code: string;
+  name: string;
+  options: FieldOption[];
 }
 
 /** 字段字典变更记录行（GET /fields/{key}/logs?formCode=，倒序最近 100 条；A-FLD-009、C-FLD-009，E11-T08）。 */
@@ -173,6 +218,33 @@ export const FORM_USAGE_TEXT: Record<FormUsage, string> = {
 
 export function formUsageText(usage: null | string | undefined): string {
   return FORM_USAGE_TEXT[usage as FormUsage] ?? String(usage ?? '—');
+}
+
+/** 可在界面新建的字段类型（RS-28），下拉顺序即展示顺序。 */
+export const CREATABLE_FIELD_TYPES: CreatableFormFieldType[] = [
+  'number',
+  'text',
+  'textarea',
+  'date',
+  'datetime',
+  'select',
+  'radio',
+  'multiselect',
+  'boolean',
+  'pair_number',
+];
+
+/** 新建时带数值元数据（单位 / 小数位 / 范围）的类型：目前只有数值。 */
+export function fieldHasNumericMetadata(type: FormFieldType | string): boolean {
+  return type === 'number';
+}
+
+/**
+ * 表单能否在界面上新建字段（RS-28）：没有任何 JSON 存储的字段（全是实体列 / 加密列，如登记信息、
+ * 医院 C 的植入记录）时，新字段的值没有地方保存，后端同样拒绝。
+ */
+export function formAcceptsNewFields(fields: FormFieldDef[]): boolean {
+  return fields.some((field) => field.storage === 'json');
 }
 
 /** 选项型字段（下拉 / 单选 / 多选）才有选项可维护。 */

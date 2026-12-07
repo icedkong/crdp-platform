@@ -10,6 +10,7 @@ import com.crdp.framework.audit.AuditEntry;
 import com.crdp.framework.audit.AuditLogger;
 import com.crdp.framework.excel.SimpleXlsx;
 import com.crdp.framework.security.CurrentSession;
+import com.crdp.framework.security.SessionPrincipal;
 import com.crdp.framework.web.ApiException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -279,7 +280,14 @@ public class FieldImportService {
     /** 导入（一个事务：全部成功行一起提交，失败行只进报告不阻断）。 */
     @Transactional
     public ImportReport importFields(InputStream file) {
-        long operator = CurrentSession.requireHospital().userId();
+        // RS-28 / ADR 0010：新增字段只对平台侧开放——医院会话须持 followup:field:create（敏感权限，默认没有角色持有）；
+        // 租户视角代为配置的会话已由 TenantViewGuardFilter 按「可代为配置 ∧ 资源 field」放行，不再判医院权限码
+        SessionPrincipal session = CurrentSession.requireHospital();
+        boolean platformSide = session.tenantView();
+        boolean mayCreate =
+                platformSide
+                        || session.permissionCodes().contains(FieldCreateService.CREATE_PERMISSION);
+        long operator = session.userId();
         List<List<String>> grid;
         try {
             grid = SimpleXlsx.read(file);
@@ -351,8 +359,16 @@ public class FieldImportService {
                                     : null;
             if (error == null) {
                 try {
-                    drafts.put(
-                            row.rowNo(), validate(row, formsByCode, fieldsByForm, knownKeysByForm));
+                    FieldDraft draft = validate(row, formsByCode, fieldsByForm, knownKeysByForm);
+                    // RS-28：新增行（稳定键在库内不存在）的权限与敏感标记，和界面新建同一口径；更新行不受影响
+                    boolean created = fieldsByForm.get(row.formCode()).get(row.fieldKey()) == null;
+                    if (created && !mayCreate) {
+                        error = "无新增字段的权限（需要 " + FieldCreateService.CREATE_PERMISSION + "）";
+                    } else if (created && draft.sensitive() && !platformSide) {
+                        error = "新增字段的敏感标记只能由平台侧设置（租户视角代为配置）";
+                    } else {
+                        drafts.put(row.rowNo(), draft);
+                    }
                 } catch (ApiException ex) {
                     error = ex.getMessage();
                 }

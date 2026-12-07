@@ -5,8 +5,11 @@
  */
 import type {
   FieldDictLogView,
+  FormFieldCreateRequest,
   FormFieldDef,
   FormFieldUpdateRequest,
+  FormOptionSetView,
+  FormPublishResult,
   FormSchema,
   FormSummary,
 } from '@crdp/api';
@@ -46,6 +49,27 @@ export function updateFormField(
   return requestClient.put<FormFieldDef>(
     apiPath(`/form/fields/${fieldKey}?formCode=${formCode}`),
     data,
+  );
+}
+
+/** 选项集目录（RS-28：新建字段时「沿用已有选项集」的下拉）。 */
+export function listFormOptionSets() {
+  return requestClient.get<FormOptionSetView[]>(apiPath('/form/option-sets'));
+}
+
+/** 新建字段（RS-28，followup:field:create）：稳定键与字段编码由系统生成，响应即字段清单的行。 */
+export function createFormField(data: FormFieldCreateRequest) {
+  return requestClient.post<FormFieldDef>(apiPath('/form/fields'), data);
+}
+
+/**
+ * 发布表单模板新版本（followup:field:edit）：把当前启用字段固化成新版本，字典里的新建与调整自这次
+ * 发布起进入表单。
+ */
+export function publishForm(formCode: string) {
+  return requestClient.post<FormPublishResult>(
+    apiPath(`/form/forms/${formCode}/publish`),
+    {},
   );
 }
 

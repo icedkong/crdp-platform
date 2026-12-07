@@ -1,5 +1,6 @@
 package com.crdp.form.field.api;
 
+import com.crdp.form.field.app.FieldCreateService;
 import com.crdp.form.field.app.FieldDictionaryService;
 import com.crdp.form.field.app.FieldImportService;
 import com.crdp.framework.security.PublicApi;
@@ -41,11 +42,15 @@ public class HospitalFormFieldController {
 
     private final FieldDictionaryService service;
     private final FieldImportService importService;
+    private final FieldCreateService createService;
 
     public HospitalFormFieldController(
-            FieldDictionaryService service, FieldImportService importService) {
+            FieldDictionaryService service,
+            FieldImportService importService,
+            FieldCreateService createService) {
         this.service = service;
         this.importService = importService;
+        this.createService = createService;
     }
 
     @Operation(
@@ -87,6 +92,27 @@ public class HospitalFormFieldController {
             @RequestParam("formCode") @Size(max = 64) String formCode,
             @RequestBody FieldDictionaryService.FieldUpdate request) {
         return ApiResponse.ok(service.update(formCode, key, request));
+    }
+
+    @Operation(summary = "选项集目录（RS-28，form.md §3）：本院全部选项集及其选项，新建字段沿用已有选项集时选")
+    @GetMapping("/option-sets")
+    @RequireModule("followup")
+    @RequiresPermission("followup:field:edit")
+    public ApiResponse<List<FieldDictionaryService.OptionSetView>> optionSets() {
+        return ApiResponse.ok(service.optionSets());
+    }
+
+    @Operation(
+            summary =
+                    "新建字段（RS-28，form.md §3）：稳定键与字段编码由系统生成、创建后不可改；存储方式固定 json；"
+                            + "类型不含派生；敏感标记只有租户视角代为配置的会话能设；写 FIELD_DICT_CREATE 审计。"
+                            + "新建后要发布表单新版本才进入表单")
+    @PostMapping("/fields")
+    @RequireModule("followup")
+    @RequiresPermission("followup:field:create")
+    public ApiResponse<FieldDictionaryService.FieldView> create(
+            @RequestBody FieldCreateService.FieldCreateCommand request) {
+        return ApiResponse.ok(createService.create(request));
     }
 
     @Operation(

@@ -317,13 +317,16 @@ export type { FileFormatPolicy, FileUploadPolicy } from './file';
 export { previewGrantExpired } from './file';
 // E11-T01 字段字典（A-FLD-001、A-FLD-002、C-FLD-001：显示名与编码分离，字段可启停）
 export {
+  CREATABLE_FIELD_TYPES,
   FIELD_DICT_STATUS_TEXT,
   FIELD_STORAGE_TEXT,
   fieldDictStatusText,
+  fieldHasNumericMetadata,
   fieldRangeText,
   fieldStorageText,
   FORM_FIELD_TYPE_TEXT,
   FORM_USAGE_TEXT,
+  formAcceptsNewFields,
   formFieldTypeText,
   formUsageText,
   isOptionFieldType,
@@ -331,16 +334,21 @@ export {
   matchFieldKeyword,
 } from './form';
 export type {
+  CreatableFormFieldType,
   FieldDerivedDef,
   FieldDictLogView,
   FieldDictStatus,
   FieldOption,
+  FieldOptionCreate,
   FieldOptionUpdate,
   FieldRange,
   FieldStorage,
+  FormFieldCreateRequest,
   FormFieldDef,
   FormFieldType,
   FormFieldUpdateRequest,
+  FormOptionSetView,
+  FormPublishResult,
   FormSchema,
   FormSchemaCategory,
   FormSchemaField,
