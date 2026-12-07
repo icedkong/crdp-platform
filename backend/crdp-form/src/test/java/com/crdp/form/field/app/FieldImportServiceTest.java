@@ -67,9 +67,14 @@ class FieldImportServiceTest {
 
     @BeforeEach
     void login() {
+        loginAs("HOSPITAL", List.of("followup:field:edit", "followup:field:create"));
+    }
+
+    private static void loginAs(String sessionType, List<String> permissions) {
         SecurityContextHolder.getContext()
                 .setAuthentication(
-                        new UsernamePasswordAuthenticationToken(principal(), null, List.of()));
+                        new UsernamePasswordAuthenticationToken(
+                                principal(sessionType, permissions), null, List.of()));
     }
 
     @AfterEach
@@ -78,9 +83,13 @@ class FieldImportServiceTest {
     }
 
     private static SessionPrincipal principal() {
+        return principal("HOSPITAL", List.of("followup:field:edit"));
+    }
+
+    private static SessionPrincipal principal(String sessionType, List<String> permissions) {
         return new SessionPrincipal(
                 "token",
-                "HOSPITAL",
+                sessionType,
                 1L,
                 "demoa",
                 "医院 A（示例）",
@@ -89,7 +98,7 @@ class FieldImportServiceTest {
                 "张医生（示例）",
                 List.of("TENANT_ADMIN"),
                 List.of(),
-                List.of("followup:field:edit"),
+                permissions,
                 List.of("followup"),
                 1L,
                 ScopeSnapshot.allowAll(),
@@ -1078,6 +1087,158 @@ class FieldImportServiceTest {
                         eq("FIELD_UPDATE"),
                         argThat(before -> before != null && before.contains("吸烟史")),
                         argThat(after -> after != null && after.contains("吸烟史（导入修订）")),
+                        eq(7L));
+    }
+
+    // ---------------------------------------------------------------- 新增行的权限（RS-28 / ADR 0010）
+
+    private void verifyNoFieldInserted() {
+        verify(mapper, never())
+                .insertField(
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        anyBoolean(),
+                        any(),
+                        any(),
+                        any(),
+                        anyBoolean(),
+                        any(),
+                        any(),
+                        anyInt(),
+                        any(),
+                        any());
+    }
+
+    /** 新增行要求 followup:field:create：没有该权限的医院账号导入时，新增行失败、更新行照常（OQ-167）。 */
+    @Test
+    void createRowsFailWithoutTheCreatePermission() {
+        loginAs("HOSPITAL", List.of("followup:field:edit"));
+        snapshotWithSeeds();
+
+        FieldImportService.ImportReport report =
+                service.importFields(
+                        xlsx(
+                                List.of(
+                                        row(
+                                                "表单编码", "A_BASELINE",
+                                                "稳定键", "f011",
+                                                "字段编码", "height_cm",
+                                                "显示名", "身高（修订）",
+                                                "分类键", "basic_info",
+                                                "类型", "number"),
+                                        row(
+                                                "表单编码", "A_BASELINE",
+                                                "稳定键", "f900",
+                                                "字段编码", "new_field",
+                                                "显示名", "新增字段（示例）",
+                                                "分类键", "basic_info",
+                                                "类型", "text"))));
+
+        assertEquals(1, report.updated(), "更新行不受影响");
+        assertEquals(1, report.failed());
+        FieldImportService.RowResult failed = report.rows().get(1);
+        assertEquals("FAILED", failed.action());
+        assertTrue(failed.message().contains("无新增字段的权限"), failed.message());
+        verifyNoFieldInserted();
+        verify(mapper)
+                .updateFieldForImport(
+                        eq("A_BASELINE"),
+                        eq("f011"),
+                        eq("身高（修订）"),
+                        eq("basic_info"),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        eq(false),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        eq(0),
+                        eq("ENABLED"),
+                        eq(7L));
+    }
+
+    /** 新增行的敏感标记只有平台侧能设：医院会话即使有新增权限，带「敏感 = 是」的新增行也失败。 */
+    @Test
+    void createRowsCannotSetSensitiveFromAHospitalSession() {
+        snapshotWithSeeds();
+
+        FieldImportService.ImportReport report =
+                service.importFields(
+                        xlsx(
+                                List.of(
+                                        row(
+                                                "表单编码", "A_BASELINE",
+                                                "稳定键", "f900",
+                                                "字段编码", "sensitive_field",
+                                                "显示名", "新增敏感字段（示例）",
+                                                "分类键", "basic_info",
+                                                "类型", "text",
+                                                "敏感", "是"))));
+
+        assertEquals(0, report.created());
+        assertEquals(1, report.failed());
+        assertTrue(
+                report.rows().get(0).message().contains("敏感标记只能由平台侧设置"),
+                report.rows().get(0).message());
+        verifyNoFieldInserted();
+    }
+
+    /** 租户视角代为配置的会话（不带医院权限码）可以新增，也可以建敏感字段——写请求已在视角闸门按代为配置放行。 */
+    @Test
+    void tenantViewSessionMayCreateFieldsIncludingSensitiveOnes() {
+        loginAs("TENANT_VIEW", List.of());
+        snapshotWithSeeds();
+
+        FieldImportService.ImportReport report =
+                service.importFields(
+                        xlsx(
+                                List.of(
+                                        row(
+                                                "表单编码", "A_BASELINE",
+                                                "稳定键", "f900",
+                                                "字段编码", "sensitive_field",
+                                                "显示名", "新增敏感字段（示例）",
+                                                "分类键", "basic_info",
+                                                "类型", "text",
+                                                "敏感", "是"))));
+
+        assertEquals(1, report.created());
+        assertEquals(0, report.failed());
+        verify(mapper)
+                .insertField(
+                        eq("A_BASELINE"),
+                        eq("f900"),
+                        eq("sensitive_field"),
+                        eq("新增敏感字段（示例）"),
+                        eq("basic_info"),
+                        eq("text"),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        eq(false),
+                        isNull(),
+                        isNull(),
+                        isNull(),
+                        eq(true),
+                        eq("json"),
+                        isNull(),
+                        eq(0),
+                        eq("ENABLED"),
                         eq(7L));
     }
 }

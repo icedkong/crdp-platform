@@ -1199,7 +1199,8 @@ flowchart LR
 | `followup:scan:delete` | 删除报告单或其中文件（软删除、填原因） | 普通 |
 | `followup:scan:config` | 维护资料类型、字段集、名称字典、指标模板与心脏超声字段映射 | 普通 |
 | `followup:ward:edit` | 维护病区与成员 | 普通 |
-| `followup:field:edit` | 维护字段字典 | 普通 |
+| `followup:field:edit` | 维护字段字典（显示名、帮助、范围、必填、选项、启停）与发布表单新版本 | 普通 |
+| `followup:field:create` | 新建字段字典（字段字典页「新建字段」；导入接口的新增行同此权限，RS-28）。只对平台侧开放：登记为敏感权限，默认不进可分配范围，须平台端按租户放开后医院管理员才能授予 | 敏感 |
 | `followup:notice:config` | 维护随访通知设置 | 普通 |
 | `followup:dashboard:view` | 查看首页 Dashboard | 普通 |
 | `followup:dashboard:config` | 按角色配置首页卡片的显示与顺序（A-DASH-013） | 普通 |

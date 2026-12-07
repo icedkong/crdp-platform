@@ -183,6 +183,21 @@ public class MenuManifest {
                             "followup:field:edit",
                             null,
                             50),
+                    // RS-28 / ADR 0010：字段字典下的「新建字段」按钮（平台库 V125 同构）。敏感权限（V125
+                    // plt_sensitive_perm）：不进授权范围模板、不预授予内置角色，只对平台侧开放（租户视角代为配置）
+                    new MenuManifestItem(
+                            "followup",
+                            "HOSPITAL",
+                            "BUTTON",
+                            "followup:field:create",
+                            "FollowupField",
+                            "新建字段",
+                            null,
+                            null,
+                            null,
+                            "followup:field:create",
+                            null,
+                            10),
                     // E16-T01 / A-ATT-003、011、012、018：报告单设置（挂 base 的系统设置目录下，平台库 V53 同构；
                     // A-ATT-003「租户管理员可增减、停用、排序」，内置角色只授 TENANT_ADMIN，OQ-12 scan 族权限码）
                     new MenuManifestItem(

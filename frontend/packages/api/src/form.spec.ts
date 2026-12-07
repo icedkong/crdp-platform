@@ -1,9 +1,14 @@
+import type { FormFieldDef } from './form';
+
 import { describe, expect, it } from 'vitest';
 
 import {
+  CREATABLE_FIELD_TYPES,
   fieldDictStatusText,
+  fieldHasNumericMetadata,
   fieldRangeText,
   fieldStorageText,
+  formAcceptsNewFields,
   formFieldTypeText,
   formUsageText,
   indexSchemaFields,
@@ -120,5 +125,46 @@ describe('e11-t02 FormSchema 类型与助手', () => {
     expect(schemaOptionLabel(smoking, 1)).toBe('是');
     expect(schemaOptionLabel(smoking, 9)).toBe('9');
     expect(schemaOptionLabel(smoking, null)).toBe('—');
+  });
+});
+
+/** RS-28：界面新建字段的类型范围，以及表单能不能新建（值要有地方保存）。 */
+describe('rs-28 新建字段的类型与表单判定', () => {
+  it('可新建的类型不含派生；只有数值带单位 / 小数位 / 范围', () => {
+    expect(CREATABLE_FIELD_TYPES).not.toContain('derived');
+    expect(CREATABLE_FIELD_TYPES).toEqual(
+      expect.arrayContaining(['number', 'text', 'select', 'boolean']),
+    );
+    expect(
+      CREATABLE_FIELD_TYPES.every((type) => formFieldTypeText(type) !== '—'),
+    ).toBe(true);
+    expect(fieldHasNumericMetadata('number')).toBe(true);
+    expect(fieldHasNumericMetadata('pair_number')).toBe(false);
+    expect(fieldHasNumericMetadata('text')).toBe(false);
+  });
+
+  it('表单里有一个 JSON 存储的字段就能新建；全是实体列 / 加密列或没有字段时不能', () => {
+    const base: FormFieldDef = {
+      categoryKey: 'basic',
+      categoryLabel: '基本信息',
+      code: 'example',
+      formCode: 'PT_REG_A',
+      formName: '登记信息（示例）',
+      key: 'example',
+      label: '示例字段（示例）',
+      required: false,
+      sensitive: false,
+      status: 'ENABLED',
+      storage: 'column',
+      type: 'text',
+    };
+    expect(
+      formAcceptsNewFields([base, { ...base, key: 'b', storage: 'json' }]),
+    ).toBe(true);
+    expect(formAcceptsNewFields([base])).toBe(false);
+    expect(formAcceptsNewFields([{ ...base, storage: 'encrypted' }])).toBe(
+      false,
+    );
+    expect(formAcceptsNewFields([])).toBe(false);
   });
 });

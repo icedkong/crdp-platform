@@ -8,11 +8,14 @@ import com.crdp.framework.excel.SimpleXlsx;
 import com.crdp.framework.tenant.TenantContext;
 import com.crdp.server.AuditTableMaintenance;
 import com.crdp.server.platform.TenantModuleService;
+import com.crdp.server.platform.TenantScopeService;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +45,8 @@ import org.springframework.util.MultiValueMap;
  * 40001、字段 / 表单不存在 40400、双租户字典隔离。E11-T08 / A-FLD-009、C-FLD-009：每次维护写 fe_field_dict_log
  * 变更记录（前后值、操作人、时间），GET /fields/{key}/logs 可查。E11-T09 /
  * A-FLD-013、C-FLD-008：手术年龄派生（AGE_YEARS(f267,f001)）与 Excel 批量导入（模板、新增 / 更新 / 单行失败、条件 DSL、权限 / 模块开关 /
- * 双租户隔离）。全部虚构数据，门控 CRDP_IT_MYSQL_PORT。
+ * 双租户隔离）。RS-28 起导入的新增行另需 followup:field:create（敏感权限，默认没有角色持有；新增行受限的端到端在
+ * FieldCreateMySqlIT，这里只临时授权让原有导入用例照常覆盖新增路径）。全部虚构数据，门控 CRDP_IT_MYSQL_PORT。
  */
 @ActiveProfiles("local")
 @SpringBootTest(
@@ -59,10 +63,19 @@ class FieldDictIT {
     @Autowired private TestRestTemplate rest;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private TenantModuleService moduleService;
+    @Autowired private TenantScopeService scopeService;
+
+    /** RS-28：用例放开「新建字段」前的可分配范围与变更记录水位（收回时恢复）。 */
+    private boolean scopeReleased;
+
+    private Set<Long> scopeAssignableBefore;
+
+    private long scopeLogMaxId;
 
     @BeforeEach
     @AfterEach
     void cleanState() {
+        restoreFieldCreate();
         for (String tenant : new String[] {"demoa", "demob"}) {
             runInTenant(
                     tenant,
@@ -94,6 +107,10 @@ class FieldDictIT {
                         jdbc.update("DELETE FROM fe_option WHERE set_code LIKE 'it\\_%'");
                         jdbc.update("DELETE FROM fe_option_set WHERE code LIKE 'it\\_%'");
                         jdbc.update("DELETE FROM fe_field_dict_log");
+                        // RS-28：用例临时给租户管理员加上的「新建字段」授权
+                        jdbc.update(
+                                "DELETE rm FROM sys_role_menu rm JOIN sys_role r ON r.id = rm.role_id"
+                                        + " WHERE r.code = 'TENANT_ADMIN' AND rm.menu_id = 235");
                         AuditTableMaintenance.delete(
                                 jdbc,
                                 "DELETE FROM aud_log WHERE action = 'FIELD_DICT_UPDATE'"
@@ -471,6 +488,7 @@ class FieldDictIT {
     /** 导入（验收「产品可用 Excel 批量导入字段定义」）：新增 + 更新 + 单行失败并存，写审计与变更记录。 */
     @Test
     void importsFieldsFromExcel() {
+        grantFieldCreate();
         String token = hospitalToken("demoa");
 
         Map<?, ?> report =
@@ -630,6 +648,7 @@ class FieldDictIT {
     /** 条件 DSL 随导入落库（A-FLD-004 形态：选了再住院类型才显示再住院日期），解析为条件树下发。 */
     @Test
     void importsConditionDefinitionsAsConditionTree() {
+        grantFieldCreate();
         String token = hospitalToken("demoa");
 
         Map<?, ?> report =
@@ -730,6 +749,7 @@ class FieldDictIT {
     /** 双租户隔离：demoa 导入的新字段在 demob 不可见（每院一个库）。 */
     @Test
     void importStaysTenantIsolated() {
+        grantFieldCreate();
         Map<?, ?> report =
                 importFile(
                         hospitalToken("demoa"),
@@ -800,6 +820,60 @@ class FieldDictIT {
         }
 
         private FieldImportHeaders() {}
+    }
+
+    /**
+     * RS-28 起导入的新增行要求 followup:field:create（敏感权限，默认没有角色持有；平台库 V125 的按钮 235）。有效权限 = 已开通模块 ∩ 可分配范围 ∩
+     * 角色授权：导入用例先由平台给 demoa 放开该项（敏感项原因必填），再给租户管理员角色授上； cleanState 收回（保存范围时平台自动收回角色对它的授权）。
+     */
+    private void grantFieldCreate() {
+        if (!scopeReleased) {
+            Set<Long> assignable = new HashSet<>(scopeService.assignableMenuIds(1L));
+            scopeAssignableBefore = new HashSet<>(assignable);
+            TenantContext.runAsPlatform(
+                    () ->
+                            scopeLogMaxId =
+                                    jdbc.queryForObject(
+                                            "SELECT COALESCE(MAX(id), 0) FROM plt_scope_log",
+                                            Long.class));
+            assignable.add(235L);
+            scopeService.apply(
+                    1L,
+                    new TenantScopeService.ScopeUpdateRequest(
+                            new ArrayList<>(assignable),
+                            Map.of(235L, "IT 用例放开新建字段（示例）"),
+                            "RS-28 用例放开新建字段（示例）"));
+            scopeReleased = true;
+        }
+        runInTenant(
+                "demoa",
+                () ->
+                        jdbc.update(
+                                "INSERT INTO sys_role_menu (role_id, menu_id)"
+                                        + " SELECT r.id, 235 FROM sys_role r WHERE r.code = 'TENANT_ADMIN'"
+                                        + " AND NOT EXISTS (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id"
+                                        + " = r.id AND rm.menu_id = 235)"));
+    }
+
+    private void restoreFieldCreate() {
+        if (!scopeReleased) {
+            return;
+        }
+        scopeService.apply(
+                1L,
+                new TenantScopeService.ScopeUpdateRequest(
+                        new ArrayList<>(scopeAssignableBefore), Map.of(), "RS-28 用例收回新建字段（示例）"));
+        scopeReleased = false;
+        TenantContext.runAsPlatform(
+                () -> {
+                    jdbc.update(
+                            "DELETE FROM plt_scope_log WHERE tenant_id = 1 AND id > ?",
+                            scopeLogMaxId);
+                    AuditTableMaintenance.delete(
+                            jdbc,
+                            "DELETE FROM plt_audit_log WHERE tenant_id = 1"
+                                    + " AND action = 'SCOPE_UPDATE' AND detail LIKE '%RS-28 用例%'");
+                });
     }
 
     /** 上传导入文件，返回完整响应体（错误码在 body 里）。 */

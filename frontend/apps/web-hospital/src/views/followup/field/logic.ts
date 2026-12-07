@@ -1,11 +1,18 @@
 import type {
+  CreatableFormFieldType,
   FieldOption,
   FieldRange,
+  FormFieldCreateRequest,
   FormFieldDef,
   FormFieldUpdateRequest,
 } from '@crdp/api';
 
-import { isOptionFieldType, isValidFieldRange } from '@crdp/api';
+import {
+  CREATABLE_FIELD_TYPES,
+  fieldHasNumericMetadata,
+  isOptionFieldType,
+  isValidFieldRange,
+} from '@crdp/api';
 
 /**
  * E11-T01 / A-FLD-001、A-FLD-002 · 字段字典页逻辑（纯函数）。
@@ -146,6 +153,252 @@ export function buildStatusToggleUpdate(
     status,
     unit: field.unit ?? null,
   };
+}
+
+// ---------------------------------------------------------------- 新建字段与发布（RS-28，pages.md §10.1）
+
+/** 新建弹窗里的选项行：编码、显示名，带序数 / 互斥 / 需补充说明三个实施标记。 */
+export interface OptionCreateModel {
+  code: null | number;
+  exclusive: boolean;
+  label: string;
+  needsDetail: boolean;
+  ordinal: null | number;
+}
+
+export interface FieldCreateModel {
+  categoryKey: string;
+  decimals: null | number;
+  hardMax: null | number;
+  hardMin: null | number;
+  help: string;
+  label: string;
+  /** 沿用的选项集编码；空串 = 还没选（Select 的值不能是 null）。 */
+  optionSetCode: string;
+  optionSource: 'existing' | 'new';
+  options: OptionCreateModel[];
+  required: boolean;
+  sensitive: boolean;
+  softMax: null | number;
+  softMin: null | number;
+  sortNo: null | number;
+  type: CreatableFormFieldType;
+  unit: string;
+}
+
+/** 分类里的缺省排序：现有最大排序 + 10；分类里还没有字段时为 10（与后端同一口径）。 */
+export function categoryDefaultSortNo(
+  fields: FormFieldDef[],
+  categoryKey: string,
+): number {
+  const sortNos = fields
+    .filter((field) => field.categoryKey === categoryKey)
+    .map((field) => Number(field.sortNo ?? 0));
+  return (sortNos.length === 0 ? 0 : Math.max(...sortNos)) + 10;
+}
+
+/** 新增选项行的编码：现有最大编码 + 1（从 0 起）。 */
+export function nextOptionCode(options: OptionCreateModel[]): number {
+  const codes = options
+    .filter((option) => option.code !== null)
+    .map((option) => option.code as number);
+  return (codes.length === 0 ? -1 : Math.max(...codes)) + 1;
+}
+
+export function newOptionCreateModel(code: number): OptionCreateModel {
+  return {
+    code,
+    exclusive: false,
+    label: '',
+    needsDetail: false,
+    ordinal: null,
+  };
+}
+
+/** 新建模型的缺省值：数值类型、选填、不敏感、排到分类末尾、选项来源为新建（预置 0 / 1 两行）。 */
+export function toFieldCreateModel(
+  categoryKey: string,
+  defaultSortNo: number,
+): FieldCreateModel {
+  return {
+    categoryKey,
+    decimals: null,
+    hardMax: null,
+    hardMin: null,
+    help: '',
+    label: '',
+    optionSetCode: '',
+    optionSource: 'new',
+    options: [newOptionCreateModel(0), newOptionCreateModel(1)],
+    required: false,
+    sensitive: false,
+    softMax: null,
+    softMin: null,
+    sortNo: defaultSortNo,
+    type: 'number',
+    unit: '',
+  };
+}
+
+function isNonNegativeInteger(value: null | number | undefined): boolean {
+  return (
+    value !== null &&
+    value !== undefined &&
+    Number.isInteger(value) &&
+    value >= 0
+  );
+}
+
+function isValidRange(min: null | number, max: null | number): boolean {
+  return min === null || max === null || min <= max;
+}
+
+/** 新建校验（与后端 FieldCreateService 同口径，40001 的前端第一道拦截）。 */
+export function validateFieldCreateModel(
+  model: FieldCreateModel,
+  categoryKeys: string[],
+): string[] {
+  const errors: string[] = [];
+  if (!model.label.trim()) {
+    errors.push('显示名不能为空');
+  }
+  if (model.label.trim().length > 128) {
+    errors.push('显示名不能超过 128 字');
+  }
+  if (!model.categoryKey) {
+    errors.push('分类必选');
+  } else if (!categoryKeys.includes(model.categoryKey)) {
+    errors.push('分类不在表单分类中');
+  }
+  if (!CREATABLE_FIELD_TYPES.includes(model.type)) {
+    errors.push('该类型不能在界面新建');
+  }
+  if (fieldHasNumericMetadata(model.type)) {
+    if (model.unit.trim().length > 32) {
+      errors.push('单位不能超过 32 字');
+    }
+    if (
+      model.decimals !== null &&
+      (!isNonNegativeInteger(model.decimals) || model.decimals > 6)
+    ) {
+      errors.push('小数位须为 0–6 的整数');
+    }
+    if (!isValidRange(model.hardMin, model.hardMax)) {
+      errors.push('拦截范围的下限不能大于上限');
+    }
+    if (!isValidRange(model.softMin, model.softMax)) {
+      errors.push('提示范围的下限不能大于上限');
+    }
+  }
+  if (model.help.length > 500) {
+    errors.push('帮助说明不能超过 500 字');
+  }
+  if (isOptionFieldType(model.type)) {
+    if (model.optionSource === 'existing') {
+      if (!model.optionSetCode) {
+        errors.push('请选择要沿用的选项集');
+      }
+    } else if (model.options.length === 0) {
+      errors.push('选项至少 1 行');
+    } else {
+      const seen = new Set<number>();
+      for (const option of model.options) {
+        if (!isNonNegativeInteger(option.code)) {
+          errors.push('选项编码必填（非负整数）');
+          break;
+        }
+        if (seen.has(option.code as number)) {
+          errors.push(`选项编码重复：${option.code}`);
+          break;
+        }
+        seen.add(option.code as number);
+        if (!option.label.trim()) {
+          errors.push('选项显示名不能为空');
+          break;
+        }
+        if (option.label.trim().length > 128) {
+          errors.push('选项显示名不能超过 128 字');
+          break;
+        }
+        if (option.ordinal !== null && !isNonNegativeInteger(option.ordinal)) {
+          errors.push('选项序数须为非负整数');
+          break;
+        }
+      }
+    }
+  }
+  if (model.sortNo !== null && !Number.isInteger(model.sortNo)) {
+    errors.push('排序须为整数');
+  }
+  return errors;
+}
+
+/**
+ * 组装 POST /form/fields 请求：单位 / 小数位 / 范围只对数值类型上送；选项按来源二选一
+ * （沿用 = 选项集编码，新建 = 选项清单）；没打开的敏感标记、空的帮助说明不上送。
+ */
+export function buildFieldCreateRequest(
+  formCode: string,
+  model: FieldCreateModel,
+): FormFieldCreateRequest {
+  const request: FormFieldCreateRequest = {
+    categoryKey: model.categoryKey,
+    formCode,
+    label: model.label.trim(),
+    required: model.required,
+    sortNo: model.sortNo,
+    type: model.type,
+  };
+  if (fieldHasNumericMetadata(model.type)) {
+    request.unit = model.unit.trim() || null;
+    request.decimals = model.decimals;
+    request.hardMin = model.hardMin;
+    request.hardMax = model.hardMax;
+    request.softMin = model.softMin;
+    request.softMax = model.softMax;
+  }
+  if (model.help.trim()) {
+    request.help = model.help.trim();
+  }
+  if (model.sensitive) {
+    request.sensitive = true;
+  }
+  if (isOptionFieldType(model.type)) {
+    if (model.optionSource === 'existing') {
+      request.optionSetCode = model.optionSetCode || null;
+    } else {
+      request.options = model.options.map((option) => ({
+        code: option.code as number,
+        label: option.label.trim(),
+        ...(option.ordinal === null ? {} : { ordinal: option.ordinal }),
+        ...(option.exclusive ? { exclusive: true } : {}),
+        ...(option.needsDetail ? { needsDetail: true } : {}),
+      }));
+    }
+  }
+  return request;
+}
+
+/** 新建成功提示（pages.md §10.1）。 */
+export function fieldCreateSuccessText(label: string, key: string): string {
+  return `已新建字段「${label}」（${key}）。发布新版本后进入表单。`;
+}
+
+/** 发布确认框正文（pages.md §10.1）。 */
+export function publishConfirmText(
+  currentVersion: number,
+  enabledCount: number,
+): string {
+  return `把当前的 ${enabledCount} 个启用字段固化为版本 v${currentVersion + 1}（当前 v${currentVersion}）。字典里新建或调整过的字段自这次发布起进入表单；已保存的记录仍按保存时的版本展示，不受影响。`;
+}
+
+/** 发布成功提示（pages.md §10.1）。 */
+export function publishSuccessText(
+  name: string,
+  version: number,
+  fieldCount: number,
+): string {
+  return `已发布「${name}」v${version}（启用字段 ${fieldCount} 个）`;
 }
 
 /** 选项型字段才展示选项维护区（是否类按 0=否 / 1=是 兜底，无选项集）。 */
